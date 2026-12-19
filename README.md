@@ -8,8 +8,9 @@ A browser-console drawing helper for Gartic Phone. It can generate a full-color 
 2. Open DevTools (`F12` or `Ctrl+Shift+I` / `Cmd+Option+I`) and choose **Console**.
 3. Copy the entire current [`gartic-draw-assistant.js`](./gartic-draw-assistant.js) into the console. Running the updated script replaces an already-open assistant.
 4. Enter a prompt and click **Generate full-color image online**, or import a local image. Use the **Smooth color illustration** mode and inspect the preview.
-5. Click **Find drawing board**. The assistant reports visible palette swatches and labelled tools it could identify. Choose the correct canvas if multiple boards are listed, then click **Draw on board**. The default input mode sends both pointer and mouse events; if needed, stop and try Pointer-only or Mouse-only. Keep the game's palette/tool bar visible.
-6. You can run **Draw on board** again without reloading the script. Press **Esc** to stop.
+5. Click **Find drawing board**. The assistant reports detected canvas input handlers and maps the palette/tool grid from the board position. If multiple boards are listed, choose the drawing surface.
+6. Click **Test stroke** first. It selects Pencil, black, and a medium brush size, then sends a short line. If you see it, use **Draw on board**; if not, try Pointer-only or Mouse-only and test again.
+7. The **Gartic tool selector** can select Pencil, Eraser, shape tools, Fill, Undo/Redo, brush sizes, or Done. **Draw on board** selects Pencil and medium size automatically and can be run repeatedly. Press **Esc** to stop.
 
 ## Limits
 
