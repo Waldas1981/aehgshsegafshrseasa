@@ -839,7 +839,7 @@
         setStatus(timerExpired?`Time budget reached after ${result.fillsSent} fill packets and ${result.strokesSent} contour strokes; the remaining image was cut short to stay within the estimate. Socket sends are not server acknowledgements.`:cancelled?`Stopped after ${result.fillsSent} fill packets and ${result.strokesSent} contour strokes.`:`Sent ${result.fillsSent} socket fill packets and ${result.strokesSent} contour strokes; local echo is shown.${bucketStatus} ${localTap?'Tried a tiny synthetic tap in the last drawing color to register local drawing for Done.':'No local finish tap was sent.'} Socket send is not a server acknowledgement.`);
         return;
       }
-      const missedColors=new Set(),fillTool=findGameTool(/fill|bucket|flood/i)||spatialToolPoint('fill');selectGameTool('pencil');selectGameTool('brush-size-3');inspectGame();
+      const missedColors=new Set();selectGameTool('pencil');selectGameTool('brush-size-3');inspectGame();
       let activeColor=null;
       for(let k=0;k<paths.length;k++){
         if(cancelled||!target.isConnected||shouldStopForRoundTimer())break;
@@ -851,9 +851,13 @@
         sendInput('pointerup',...coords[coords.length-1]);
         if(delay>0)await wait(10+Math.random()*24);
       }
-      let filled=0;if(!cancelled&&fillTool&&fillSeeds.length){for(const seed of fillSeeds){if(cancelled||shouldStopForRoundTimer())break;if(seed.color&&seed.color!==activeColor){if(selectGameColor(seed.color))await wait(55+Math.random()*70);else missedColors.add(seed.color);activeColor=seed.color}selectGameTool('fill');await wait(20);const seedRect=seed.image?fitImageRect(rect):rect,x=seedRect.left+seed.x*seedRect.width,y=seedRect.top+seed.y*seedRect.height;sendInput('pointerdown',x,y);sendInput('pointerup',x,y);sendClick(x,y);filled++;await wait(12)}}
+      let filled=0,fillToolSelected=false;
+      if(!cancelled&&fillSeeds.length&&!shouldStopForRoundTimer()){
+        fillToolSelected=selectGameTool('fill');
+        if(fillToolSelected){await wait(35);for(const seed of fillSeeds){if(cancelled||shouldStopForRoundTimer())break;if(seed.color&&seed.color!==activeColor){if(selectGameColor(seed.color))await wait(55+Math.random()*70);else missedColors.add(seed.color);activeColor=seed.color}const seedRect=seed.image?fitImageRect(rect):rect,x=seedRect.left+seed.x*seedRect.width,y=seedRect.top+seed.y*seedRect.height;sendInput('pointerdown',x,y);sendInput('pointerup',x,y);sendClick(x,y);filled++;await wait(12)}}
+      }
       if(!cancelled&&outlinePaths.length){selectGameTool('pencil');selectGameTool('brush-size-2');if(selectGameColor('#17131f'))await wait(35);for(const pts of outlinePaths){if(cancelled||shouldStopForRoundTimer())break;const coords=mappedPath(pts,rect);sendInput('pointerdown',...coords[0]);for(let i=1;i<coords.length;i++){if(cancelled||shouldStopForRoundTimer())break;sendInput('pointermove',...coords[i]);if(delay)await wait(delay);else if(i%24===0)await wait(0)}sendInput('pointerup',...coords[coords.length-1])}}
-      setStatus(timerExpired?`Time budget reached. ${filled} Fill clicks and some of the ${paths.length+outlinePaths.length} planned strokes may be incomplete; try a faster pace or a simpler image next round.`:cancelled?'Stopped. You can resume with Draw on board.':missedColors.size?`Sent ${paths.length+outlinePaths.length} vector strokes${filled?` and ${filled} bucket fills`:''}; ${missedColors.size} color(s) did not match visible swatches. Confirm the board or choose colors manually.`:fillSeeds.length&&!fillTool?`Sent ${paths.length+outlinePaths.length} smooth color contours, but no fill/bucket button was detected. Try the Fill tool manually for solid color.`:`Sent ${paths.length+outlinePaths.length} smooth strokes${filled?` and ${filled} fills`:''}. Check the board; if blank, try another input mode.`);
+      setStatus(timerExpired?`Time budget reached. ${filled} Fill clicks and some of the ${paths.length+outlinePaths.length} planned strokes may be incomplete; try a faster pace or a simpler image next round.`:cancelled?'Stopped. You can resume with Draw on board.':missedColors.size?`Sent ${paths.length+outlinePaths.length} vector strokes${filled?` and ${filled} bucket fills`:''}; ${missedColors.size} color(s) did not match visible swatches. Confirm the board or choose colors manually.`:fillSeeds.length&&!fillToolSelected?`Sent ${paths.length+outlinePaths.length} smooth color contours, but Gartic's Fill tool could not be selected; no fill clicks were sent. Select Fill manually or try another input mode.`:`Sent ${paths.length+outlinePaths.length} smooth strokes${filled?` and ${filled} fills`:''}. Check the board; if blank, try another input mode.`);
     }catch(e){setStatus(`Drawing stopped: ${e.message}`)}finally{running=false;btn.textContent='Draw on board';btn.classList.remove('gda-danger')}
   }
   async function drawProvidedSample(){
