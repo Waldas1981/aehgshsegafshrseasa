@@ -136,7 +136,7 @@
       $('select',{id:'gda-input-mode'},[$('option',{value:'socket',text:'Server fills + contours (Tool 8 + Tool 1)'}),$('option',{value:'socket-bucket',text:'Server contours + synthetic bucket clicks'}),$('option',{value:'socket-lines',text:'Server contours only (Tool 1/3)'}),$('option',{value:'both',text:'Pointer + mouse events'}),$('option',{value:'pointer',text:'Pointer events'}),$('option',{value:'mouse',text:'Mouse events'}),$('option',{value:'touch',text:'Touch events (synthetic)'})]),
       $('label',{class:'gda-label',text:'Server fill strategy'}),
       $('select',{id:'gda-fill-strategy'},[$('option',{value:'bridged',text:'Connected fill batches (recommended)'}),$('option',{value:'islands',text:'Separate color islands (fallback)'})]),
-      $('label',{class:'gda-label',text:'Drawing speed (fastest may be throttled)'}),
+      $('label',{class:'gda-label',text:'Drawing pace · 0 slower/detail first → 3 faster'}),
       $('input',{id:'gda-speed',class:'gda-range',type:'range',min:'0',max:'3',value:'2'}),
       canvasList,status,
       $('div',{id:'gda-note',text:'Online image generation sends your prompt to Pollinations.ai. The optional experimental socket mode sends drawing packets over Gartic’s current connection; it uses an undocumented protocol and may stop working or conflict with game rules. Use only where everyone permits automation. Otherwise input is simulated and may be rejected. Esc stops drawing.'})
@@ -241,7 +241,7 @@
     }
     return points.filter((_,i)=>keep[i]);
   }
-  function simplifyStroke(points,maxPoints=360){
+  function simplifyStroke(points,maxPoints=180){
     if(points.length<=maxPoints)return points;
     const closed=points.length>4&&Math.hypot(points[0][0]-points.at(-1)[0],points[0][1]-points.at(-1)[1])<1e-6,ring=closed?points.slice(0,-1):points;
     let tolerance=.00035,result=points;
@@ -717,20 +717,21 @@
     if(points.length<2)return false;
     const hex=/^#[0-9a-f]{6}$/i.test(color||'')?color:'#17131f',thickness=Math.max(1,Math.min(8,Math.round(requestedThickness))),id=socketBridge.nextStrokeId++;
     const base=points[0],style=[hex,thickness,10];
-    sendGameSocketPacket({d:1,v:[1,id,style,base.x,base.y]});await wait(delay);
+    sendGameSocketPacket({d:1,v:[1,id,style,base.x,base.y]});if(delay>0)await wait(delay);
     const values=[1,id,style,base.x,base.y];for(let i=1;i<points.length;i++){values.push(points[i].x-points[i-1].x,points[i].y-points[i-1].y)}
     sendGameSocketPacket({d:3,v:values});echoSocketStroke(points,hex,thickness);return true;
   }
   async function drawViaGameSocket(includeFills=true){
     if(socketBridge.socket?.readyState!==1||!socketBridge.prefix||!Number.isFinite(socketBridge.turnId))throw new Error('Socket not captured yet. Make one normal brush stroke on the Gartic canvas after loading the assistant, then click Inspect game state.');
-    const fillQueue=includeFills?(document.getElementById('gda-fill-strategy').value==='islands'?fillTrees:bridgedFillTrees):[];
+    const fillQueue=includeFills?(document.getElementById('gda-fill-strategy').value==='islands'?fillTrees:bridgedFillTrees):[],speed=+document.getElementById('gda-speed').value;
     const measure=points=>{let length=0;for(let i=1;i<points.length;i++)length+=Math.hypot(points[i][0]-points[i-1][0],points[i][1]-points[i-1][1]);return length};
     let coloredPaths=paths.map(points=>({points,color:points.color||'#17131f',thickness:2}));
-    // The raster fills carry fine color detail; only reinforce the most important boundaries.
-    if(fillQueue.length&&coloredPaths.length>72)coloredPaths=coloredPaths.sort((a,b)=>measure(b.points)-measure(a.points)).slice(0,72);
+    // Fills carry the pixel-level color detail; spend the stroke budget on long, readable edges.
+    const contourCap=[96,80,64,48][speed]||64;
+    if(coloredPaths.length>contourCap)coloredPaths=coloredPaths.sort((a,b)=>measure(b.points)-measure(a.points)).slice(0,contourCap);
     const queue=coloredPaths.concat(outlinePaths.map(points=>({points,color:'#17131f',thickness:4})));
     if(!queue.length&&!fillQueue.length)throw new Error('There are no planned strokes or color fills to send.');
-    const speed=+document.getElementById('gda-speed').value,packetDelay=[254,180,127,60][speed]||127,fillDelay=Math.max(135,packetDelay),expectedFillPackets=fillQueue.length+(fillQueue.length?1:0),total=fillQueue.length+queue.length;let fillsSent=0,strokesSent=0;
+    const packetDelay=[254,180,127,60][speed]||127,fillDelay=Math.max(135,packetDelay),expectedFillPackets=fillQueue.length+(fillQueue.length?1:0),total=fillQueue.length+queue.length;let fillsSent=0,strokesSent=0;
     for(let i=0;i<fillQueue.length;i++){
       if(cancelled||!target?.isConnected)break;
       const attempts=i===0?2:1; // Community implementations report that the first fill can be dropped.
@@ -740,7 +741,7 @@
     for(let i=0;i<queue.length;i++){
       if(cancelled||!target?.isConnected)break;
       const item=queue[i],points=socketCanvasPoints(item.points);if(points.length<2)continue;
-      await sendGameSocketStroke(points,item.color,packetDelay,item.thickness);strokesSent++;
+      await sendGameSocketStroke(points,item.color,0,item.thickness);strokesSent++;
       if(strokesSent===queue.length||strokesSent%12===0)setStatus(`Sending contour strokes: ${strokesSent}/${queue.length}. The game does not acknowledge these packets; press Esc to stop.`);
       await wait(packetDelay);
     }
@@ -765,14 +766,14 @@
   async function drawImageWithNativeBucket(){
     if(!target?.isConnected||!fillSeeds.length)return{attempted:0,unmatched:0};
     paletteButtons=scanGamePalette();if(!selectGameTool('fill'))return{attempted:0,unmatched:fillSeeds.length,unavailable:true};await wait(40);
-    const rect=target.getBoundingClientRect();let attempted=0,unmatched=0,activeColor=null;
+    const rect=target.getBoundingClientRect(),speed=+document.getElementById('gda-speed').value,colorWait=[55,40,25,16][speed]||25,clickWait=[32,18,8,4][speed]||8;let attempted=0,unmatched=0,activeColor=null;
     for(const seed of fillSeeds){
       if(cancelled||!target.isConnected)break;
-      if(seed.color&&seed.color!==activeColor){if(selectGameColor(seed.color))await wait(30);else unmatched++;activeColor=seed.color}
+      if(seed.color&&seed.color!==activeColor){if(selectGameColor(seed.color))await wait(colorWait);else unmatched++;activeColor=seed.color}
       const box=seed.image?fitImageRect(rect):rect,x=box.left+seed.x*box.width,y=box.top+seed.y*box.height;
       sendInput('pointerdown',x,y);sendInput('pointerup',x,y);sendClick(x,y);attempted++;
       if(attempted%20===0)setStatus(`Trying Gartic's native bucket: ${attempted}/${fillSeeds.length} region clicks; synthetic clicks may be ignored.`);
-      await wait(22);
+      await wait(clickWait);
     }
     return{attempted,unmatched};
   }
@@ -817,12 +818,12 @@
         const coords=mappedPath(pts,rect);
         if(inputMode!=='touch')sendHover(...coords[0]);
         sendInput('pointerdown',...coords[0]);
-        for(let i=1;i<coords.length;i++){if(cancelled)break;sendInput('pointermove',...coords[i]);if(delay)await wait(Math.max(1,Math.round(delay*(.55+Math.random()*.9))))}
+        for(let i=1;i<coords.length;i++){if(cancelled)break;sendInput('pointermove',...coords[i]);if(delay)await wait(Math.max(1,Math.round(delay*(.55+Math.random()*.9))));else if(i%24===0)await wait(0)}
         sendInput('pointerup',...coords[coords.length-1]);
         if(delay>0)await wait(10+Math.random()*24);
       }
       let filled=0;if(!cancelled&&fillTool&&fillSeeds.length){for(const seed of fillSeeds){if(cancelled)break;if(seed.color&&seed.color!==activeColor){if(selectGameColor(seed.color))await wait(55+Math.random()*70);else missedColors.add(seed.color);activeColor=seed.color}selectGameTool('fill');await wait(20);const seedRect=seed.image?fitImageRect(rect):rect,x=seedRect.left+seed.x*seedRect.width,y=seedRect.top+seed.y*seedRect.height;sendInput('pointerdown',x,y);sendInput('pointerup',x,y);sendClick(x,y);filled++;await wait(12)}}
-      if(!cancelled&&outlinePaths.length){selectGameTool('pencil');selectGameTool('brush-size-2');if(selectGameColor('#17131f'))await wait(35);for(const pts of outlinePaths){if(cancelled)break;const coords=mappedPath(pts,rect);sendInput('pointerdown',...coords[0]);for(let i=1;i<coords.length;i++){sendInput('pointermove',...coords[i]);if(delay)await wait(delay)}sendInput('pointerup',...coords[coords.length-1])}}
+      if(!cancelled&&outlinePaths.length){selectGameTool('pencil');selectGameTool('brush-size-2');if(selectGameColor('#17131f'))await wait(35);for(const pts of outlinePaths){if(cancelled)break;const coords=mappedPath(pts,rect);sendInput('pointerdown',...coords[0]);for(let i=1;i<coords.length;i++){sendInput('pointermove',...coords[i]);if(delay)await wait(delay);else if(i%24===0)await wait(0)}sendInput('pointerup',...coords[coords.length-1])}}
       setStatus(cancelled?'Stopped. You can resume with Draw on board.':missedColors.size?`Sent ${paths.length+outlinePaths.length} vector strokes${filled?` and ${filled} bucket fills`:''}; ${missedColors.size} color(s) did not match visible swatches. Confirm the board or choose colors manually.`:fillSeeds.length&&!fillTool?`Sent ${paths.length+outlinePaths.length} smooth color contours, but no fill/bucket button was detected. Try the Fill tool manually for solid color.`:`Sent ${paths.length+outlinePaths.length} smooth strokes${filled?` and ${filled} fills`:''}. Check the board; if blank, try another input mode.`);
     }catch(e){setStatus(`Drawing stopped: ${e.message}`)}finally{running=false;btn.textContent='Draw on board';btn.classList.remove('gda-danger')}
   }
