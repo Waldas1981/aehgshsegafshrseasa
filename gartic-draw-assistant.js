@@ -320,6 +320,19 @@
     }
     return out.sort((a,b)=>b.pixelArea-a.pixelArea);
   }
+  function verifyFillCoverage(ids,side,batches,bounds){
+    const coverage=new Uint8Array(ids.length);let total=0,covered=0,missing=0,overlap=0,outside=0;
+    for(const batch of batches)for(const r of batch.rects){
+      const left=bounds.offsetX+r.x*bounds.width,right=bounds.offsetX+(r.x+r.w)*bounds.width,top=bounds.offsetY+r.y*bounds.height,bottom=bounds.offsetY+(r.y+r.h)*bounds.height;
+      const x0=Math.max(0,Math.ceil(left-.5-1e-7)),x1=Math.min(side,Math.ceil(right-.5-1e-7)),y0=Math.max(0,Math.ceil(top-.5-1e-7)),y1=Math.min(side,Math.ceil(bottom-.5-1e-7));
+      for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){const i=y*side+x;if(coverage[i]<255)coverage[i]++}
+    }
+    for(let i=0;i<ids.length;i++){
+      if(ids[i]>=0){total++;if(coverage[i])covered++;else missing++;if(coverage[i]>1)overlap++}
+      else if(coverage[i])outside++;
+    }
+    return{total,covered,missing,overlap,outside,percent:total?Math.round(covered*100/total):0};
+  }
   function processImage(file){
     if(!file?.type.startsWith('image/')) return setStatus('Please select an image file.');
     const url=URL.createObjectURL(file);processImageUrl(url,'Imported image',true);
@@ -333,7 +346,7 @@
         paths=[];outlinePaths=[];fillSeeds=[];fillTrees=[];imageAspect=img.width/img.height;const side=384,tmp=document.createElement('canvas');tmp.width=side;tmp.height=side;const c=tmp.getContext('2d',{willReadFrequently:true});
         c.fillStyle='#fff';c.fillRect(0,0,side,side);
         const scale=Math.min((side-3)/img.width,(side-3)/img.height),w=img.width*scale,h=img.height*scale,offsetX=(side-w)/2,offsetY=(side-h)/2,imagePoint=(x,y)=>[Math.max(0,Math.min(1,(x-offsetX)/w)),Math.max(0,Math.min(1,(y-offsetY)/h))];c.filter='blur(1px)';c.drawImage(img,offsetX,offsetY,w,h);c.filter='none';
-        const data=c.getImageData(0,0,side,side).data;
+        const data=c.getImageData(0,0,side,side).data;let fillCoverage=null;
         if(document.getElementById('gda-image-mode').value==='outline'){
           const gray=new Float32Array(side*side);for(let i=0;i<gray.length;i++)gray[i]=data[i*4]*.299+data[i*4+1]*.587+data[i*4+2]*.114;
           const edgeIds=new Int16Array(side*side).fill(-1);for(let y=1;y<side-1;y++)for(let x=1;x<side-1;x++){const i=y*side+x,gx=-gray[i-side-1]+gray[i-side+1]-2*gray[i-1]+2*gray[i+1]-gray[i+side-1]+gray[i+side+1],gy=-gray[i-side-1]-2*gray[i-side]-gray[i-side+1]+gray[i+side-1]+2*gray[i+side]+gray[i+side+1];if(Math.hypot(gx,gy)>220)edgeIds[i]=0}
@@ -349,6 +362,8 @@
           const quantized=new Int16Array(side*side).fill(-1);for(const p of pixels)quantized[p.y*side+p.x]=nearest(p);const ids=mergeSmallColorIslands(quantized,side,24);
           const swatches=palette.map(q=>`#${[q.r,q.g,q.b].map(v=>v.toString(16).padStart(2,'0')).join('')}`);
           paths=[];outlinePaths=[];fillSeeds=[];fillTrees=buildSocketFillTrees(ids,side,swatches,imagePoint);
+          fillCoverage=verifyFillCoverage(ids,side,fillTrees,{offsetX,offsetY,width:w,height:h});
+          if(fillCoverage.missing||fillCoverage.overlap||fillCoverage.outside)throw new Error(`Color-fill self-check failed: ${fillCoverage.missing} gaps, ${fillCoverage.overlap} overlaps, ${fillCoverage.outside} pixels outside the fitted image.`);
           const silhouette=new Int16Array(ids.length).fill(-1);for(let i=0;i<ids.length;i++)if(ids[i]>=0)silhouette[i]=0;
           outlinePaths=traceColorContours(silhouette,side,0).map(contour=>{const p=contour.map(([x,y])=>imagePoint(x,y));p.color='#17131f';p.image=true;return p});
           // Trace connected color boundaries as smoothed vector contours instead of pixel scanlines.
@@ -361,7 +376,7 @@
         }
         paths.forEach(p=>p.image=true);outlinePaths.forEach(p=>p.image=true);fillSeeds.forEach(seed=>seed.image=true);
         if(!paths.length)throw new Error('No usable drawing strokes detected. Try a clearer image.');drawPreview();
-        setStatus(`${label}: ${paths.length} smooth contour strokes${fillTrees.length?` + ${fillTrees.length} compact color-fill batches`:''} ready. Review preview, then draw.`);done(true);
+        setStatus(`${label}: ${paths.length} smooth contour strokes${fillTrees.length?` + ${fillTrees.length} color-fill batches · ${fillCoverage.percent}% of image pixels verified`:''} ready. This checks the local plan only; server acceptance is separate. Review preview, then draw.`);done(true);
       }catch(e){setStatus(`Could not process image: ${e.message}`);done(false)}
     };
     img.onerror=()=>{setStatus('Could not load the image. Online provider may block this browser or have a temporary error.');done(false)};img.src=src;
@@ -578,12 +593,12 @@
     if(fillTrees.length&&coloredPaths.length>72)coloredPaths=coloredPaths.sort((a,b)=>measure(b.points)-measure(a.points)).slice(0,72);
     const queue=coloredPaths.concat(outlinePaths.map(points=>({points,color:'#17131f',thickness:4})));
     if(!queue.length&&!fillTrees.length)throw new Error('There are no planned strokes or color fills to send.');
-    const speed=+document.getElementById('gda-speed').value,packetDelay=[254,180,127,60][speed]||127,total=fillTrees.length+queue.length;let fillsSent=0,strokesSent=0;
+    const speed=+document.getElementById('gda-speed').value,packetDelay=[254,180,127,60][speed]||127,fillDelay=Math.max(135,packetDelay),expectedFillPackets=fillTrees.length+(fillTrees.length?1:0);let fillsSent=0,strokesSent=0;
     for(let i=0;i<fillTrees.length;i++){
       if(cancelled||!target?.isConnected)break;
-      sendGameSocketFillBatch(fillTrees[i]);fillsSent++;
-      if(fillsSent===fillTrees.length||fillsSent%12===0)setStatus(`Sending color fills: ${fillsSent}/${fillTrees.length} batches. The game does not acknowledge these packets; press Esc to stop.`);
-      await wait(packetDelay);
+      const attempts=i===0?2:1; // Community implementations report that the first fill can be dropped.
+      for(let attempt=0;attempt<attempts&&!cancelled;attempt++){sendGameSocketFillBatch(fillTrees[i]);fillsSent++;await wait(fillDelay)}
+      if(fillsSent===expectedFillPackets||fillsSent%12===0)setStatus(`Sending color fills: ${fillsSent}/${expectedFillPackets} packets at ≥${fillDelay} ms. The game does not acknowledge these packets; press Esc to stop.`);
     }
     for(let i=0;i<queue.length;i++){
       if(cancelled||!target?.isConnected)break;
