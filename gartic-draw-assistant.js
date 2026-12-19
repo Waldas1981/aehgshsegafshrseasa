@@ -143,7 +143,7 @@
   ]);
   document.body.append(root);
 
-  let paths = [], outlinePaths = [], fillSeeds = [], fillTrees = [], bridgedFillTrees = [], imageUrl = null, sourceImage = null, imageAspect = 1, target = null, running = false, cancelled = false, paletteButtons = [], pageControlNodes = [], activeImageProcess = null, activeGenerationToken = 0;
+  let paths = [], outlinePaths = [], fillSeeds = [], fillTrees = [], bridgedFillTrees = [], imageUrl = null, sourceImage = null, imageAspect = 1, target = null, running = false, cancelled = false, paletteButtons = [], pageControlNodes = [], activeImageProcess = null, activeGenerationToken = 0, activeGenerationController = null;
   function fitImageRect(rect,aspect=imageAspect){const boardAspect=rect.width/rect.height;if(aspect>boardAspect){const height=rect.width/aspect;return{left:rect.left,top:rect.top+(rect.height-height)/2,width:rect.width,height}}const width=rect.height*aspect;return{left:rect.left+(rect.width-width)/2,top:rect.top,width,height:rect.height}}
   function mappedPath(pts,rect){const box=pts.image?fitImageRect(rect):rect;return pts.map(([x,y])=>[box.left+x*box.width,box.top+y*box.height])}
   let selectedIndex = 0;
@@ -490,29 +490,44 @@
     try{const found=await readPromptFromGame();if(!found){setStatus('No readable prompt found in the current game screen. Use Read prompt from Gartic or type it manually.');return}prompt.value=found;await generateOnlineImage()}
     finally{button.disabled=false;button.textContent='Read prompt + generate image'}
   }
+  async function loadGeneratedImage(url,label,generationSignal){
+    if(typeof fetch!=='function')return new Promise(resolve=>processImageUrl(url,label,false,resolve));
+    const controller=typeof AbortController==='function'?new AbortController():null,timer=controller?setTimeout(()=>controller.abort(),50000):0,abortForGeneration=()=>controller?.abort();
+    if(generationSignal?.aborted)abortForGeneration();else generationSignal?.addEventListener('abort',abortForGeneration,{once:true});
+    let response;
+    try{response=await fetch(url,{mode:'cors',credentials:'omit',signal:controller?.signal})}
+    catch(error){clearTimeout(timer);generationSignal?.removeEventListener('abort',abortForGeneration);if(error?.name==='AbortError')throw new Error(generationSignal?.aborted?'generation cancelled':'image request timed out after 50 seconds');return new Promise(resolve=>processImageUrl(url,label,false,resolve))}
+    clearTimeout(timer);generationSignal?.removeEventListener('abort',abortForGeneration);
+    if(!response.ok){let detail='';try{detail=(await response.text()).replace(/\\s+/g,' ').slice(0,180)}catch{}const error=new Error(`HTTP ${response.status}${detail?`: ${detail}`:''}`);error.status=response.status;error.retryAfter=Number(response.headers.get('retry-after'))||0;throw error}
+    const type=response.headers.get('content-type')||'';if(!type.toLowerCase().startsWith('image/'))throw new Error(`Provider returned ${type||'an unknown content type'}, not an image`);
+    const blob=await response.blob();if(!blob.size)throw new Error('Provider returned an empty image');const objectUrl=URL.createObjectURL(blob);
+    return new Promise(resolve=>processImageUrl(objectUrl,label,true,resolve));
+  }
   async function generateOnlineImage(){
     const idea=prompt.value.trim();if(!idea)return setStatus('Describe the picture you want first.');if(idea.length>1000)return setStatus('Please shorten the prompt to 1,000 characters or fewer.');
-    const btn=document.getElementById('gda-online');if(btn.disabled)return;btn.disabled=true;btn.textContent='Generating image…';const generationId=++activeGenerationToken;
+    const btn=document.getElementById('gda-online');if(btn.disabled)return;btn.disabled=true;btn.textContent='Generating image…';const generationId=++activeGenerationToken,generationController=typeof AbortController==='function'?new AbortController():null;activeGenerationController=generationController;
     const stylePrompts={organic:'human-drawn editorial illustration, confident varied ink strokes and natural imperfections',storybook:'storybook ink and watercolor wash, warm paper texture and expressive characters',manga:'hand-inked manga and anime illustration, dynamic line weight and cel shading',watercolor:'layered watercolor painting with visible brushwork and soft pigment edges',realistic:'realistic concept illustration, dimensional lighting, natural proportions and textured details',comic:'graphic novel panel art with bold ink, expressive contours and layered shadow'};
     const detail=Number(document.getElementById('gda-detail').value)||24,detailBrief=detail>=32?'extremely intricate, richly layered with many fine material and background details':detail>=24?'highly detailed with clear secondary elements and nuanced light and shadow':'clean, readable illustration with a few crisp details';
     const artPrompt=`Create a polished, richly colored illustration of exactly this subject and action: ${idea}. Keep the main subject large, centered, clearly recognizable, and fully inside the frame. Art direction: ${stylePrompts[document.getElementById('gda-art-direction').value]||stylePrompts.organic}. ${detailBrief}. Use deliberate foreground and background depth, expressive natural shapes, coherent palette, dimensional lighting, fine texture, crisp edges, and no lettering, logos, borders, or signatures. Avoid pixel art or mosaic blocks unless explicitly requested.`;
     const selected=document.getElementById('gda-model').value,models=[...new Set([selected,'flux','zimage','klein'])],seed=Math.floor(Math.random()*2147483647),makeUrl=model=>{const url=new URL(`https://image.pollinations.ai/prompt/${encodeURIComponent(artPrompt)}`);url.searchParams.set('width','768');url.searchParams.set('height','768');url.searchParams.set('model',model);url.searchParams.set('nologo','true');url.searchParams.set('safe','true');url.searchParams.set('seed',String(seed));return url.href};
-    let loaded=false,attempt=0;const totalAttempts=models.length+1;
+    let loaded=false,attempt=0,lastError=null,stopFallback=false;const totalAttempts=models.length+1;
     try{
-      for(let i=0;i<models.length&&!loaded&&generationId===activeGenerationToken;i++){
+      for(let i=0;i<models.length&&!loaded&&!stopFallback&&generationId===activeGenerationToken;i++){
         const model=models[i],tries=i===0?2:1;
-        for(let retry=0;retry<tries&&!loaded&&generationId===activeGenerationToken;retry++){
+        for(let retry=0;retry<tries&&!loaded&&!stopFallback&&generationId===activeGenerationToken;retry++){
           attempt++;setStatus(`Image generation ${attempt}/${totalAttempts}: ${model}${retry?' retrying the same request':''}. Waiting for the provider…`);
-          loaded=await new Promise(resolve=>processImageUrl(makeUrl(model),`AI image · ${model}`,false,resolve));
-          if(!loaded&&retry===0&&tries>1){setStatus(`${model} did not return a usable image. Retrying the identical request and seed…`);await wait(1800)}
+          try{loaded=await loadGeneratedImage(makeUrl(model),`AI image · ${model}`,generationController?.signal);if(!loaded)lastError=new Error('Provider response could not be decoded as a usable image')}
+          catch(error){lastError=error;if([400,401,402,403].includes(error.status)){stopFallback=true;if(generationId===activeGenerationToken)setStatus(`Image provider refused this request (${error.message}). Retrying other models will not fix this response; use the offline sketch or try the provider later.`)}}
+          if(!loaded&&!stopFallback&&generationId===activeGenerationToken&&retry===0&&tries>1){const waitMs=Math.min(60000,Math.max(1800,(lastError?.retryAfter||0)*1000));setStatus(`${model} failed${lastError?.status?` with HTTP ${lastError.status}`:''}. Retrying the identical prompt and seed in ${Math.ceil(waitMs/1000)} seconds…`);await wait(waitMs)}
         }
       }
       if(!loaded&&generationId===activeGenerationToken){
-        if(!sourceImage){makePrompt(idea);setStatus('The image service is unavailable after retries. An offline prompt-based vector sketch is ready instead; it is not an AI-generated color image.')}
-        else setStatus('The image service is unavailable after retries. Your previous image and preview were kept. Try again later or import an image.');
+        const reason=lastError?` Last error: ${lastError.message}.`:'';
+        if(!sourceImage){makePrompt(idea);setStatus(`Online image generation did not complete.${reason} An offline prompt-based vector sketch is ready instead; it is not an AI-generated color image.`)}
+        else setStatus(`Online image generation did not complete.${reason} Your previous image and preview were kept. Try again later or import an image.`);
       }
-    }catch(e){setStatus(`Image generation error: ${e.message}. The previous preview was kept.`)}
-    finally{btn.disabled=false;btn.textContent='🎨 Generate / regenerate image'}
+    }catch(e){if(generationId===activeGenerationToken)setStatus(`Image generation error: ${e.message}. The previous preview was kept.`)}
+    finally{if(activeGenerationController===generationController)activeGenerationController=null;btn.disabled=false;btn.textContent='🎨 Generate / regenerate image'}
   }
   function canvasEventInfo(canvas){
     const events=new Set();let node=canvas,depth=0;
@@ -837,7 +852,7 @@
   document.getElementById('gda-tool-activate').onclick=()=>{const tool=document.getElementById('gda-tool-select').value;const ok=selectGameTool(tool);setStatus(ok?`Selected Gartic ${tool} tool.`:`Could not locate the ${tool} tool. Click Find drawing board first and ensure the toolbar is visible.`);inspectGame()};
   document.getElementById('gda-inspect').onclick=()=>{inspectGame();setStatus('Game state refreshed from the visible Gartic page.')};
   document.getElementById('gda-page-click').onclick=()=>{const el=pageControlNodes[Number(document.getElementById('gda-page-control').value)];if(!el)return setStatus('Choose a visible game button first.');const r=el.getBoundingClientRect(),ok=fireUIActivation(el,r.left+r.width/2,r.top+r.height/2,false);try{el.click()}catch{}setStatus(ok?`Sent a click to ${el.getAttribute('aria-label')||el.title||el.innerText||'selected page button'}.`:'Could not activate that page button.');inspectGame()};
-  document.getElementById('gda-reset').onclick=()=>{activeGenerationToken++;if(activeImageProcess){const request=activeImageProcess;activeImageProcess=null;request.finish(false)}paths=[];outlinePaths=[];fillSeeds=[];fillTrees=[];bridgedFillTrees=[];prompt.value='';fileInput.value='';if(imageUrl?.startsWith('blob:'))URL.revokeObjectURL(imageUrl);imageUrl=null;sourceImage=null;drawPreview();setStatus('Preview cleared.')};
+  document.getElementById('gda-reset').onclick=()=>{activeGenerationToken++;activeGenerationController?.abort();activeGenerationController=null;if(activeImageProcess){const request=activeImageProcess;activeImageProcess=null;request.finish(false)}paths=[];outlinePaths=[];fillSeeds=[];fillTrees=[];bridgedFillTrees=[];prompt.value='';fileInput.value='';if(imageUrl?.startsWith('blob:'))URL.revokeObjectURL(imageUrl);imageUrl=null;sourceImage=null;drawPreview();setStatus('Preview cleared.')};
   fileInput.addEventListener('change',e=>processImage(e.target.files[0]));
   document.getElementById('gda-online').onclick=generateOnlineImage;
   document.getElementById('gda-read-prompt').onclick=readGamePrompt;
@@ -853,7 +868,7 @@
   head.addEventListener('pointerdown',e=>{if(e.target.closest('button'))return;const r=root.getBoundingClientRect();drag=[e.clientX-r.left,e.clientY-r.top];head.setPointerCapture(e.pointerId)});
   head.addEventListener('pointermove',e=>{if(!drag)return;root.style.left=`${Math.max(0,e.clientX-drag[0])}px`;root.style.top=`${Math.max(0,e.clientY-drag[1])}px`;root.style.right='auto'});
   head.addEventListener('pointerup',()=>drag=null);
-  const api={destroy(){cancelled=true;activeGenerationToken++;if(activeImageProcess){const request=activeImageProcess;activeImageProcess=null;request.finish(false)}window.removeEventListener('keydown',onKey);gameObserver.disconnect();clearTimeout(inspectTimer);root.remove();style.remove();if(imageUrl?.startsWith('blob:'))URL.revokeObjectURL(imageUrl);delete window[KEY]}};
+  const api={destroy(){cancelled=true;activeGenerationToken++;activeGenerationController?.abort();activeGenerationController=null;if(activeImageProcess){const request=activeImageProcess;activeImageProcess=null;request.finish(false)}window.removeEventListener('keydown',onKey);gameObserver.disconnect();clearTimeout(inspectTimer);root.remove();style.remove();if(imageUrl?.startsWith('blob:'))URL.revokeObjectURL(imageUrl);delete window[KEY]}};
   window[KEY]=api;
   makePrompt('');
 })();
