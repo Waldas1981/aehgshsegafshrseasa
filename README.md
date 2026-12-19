@@ -1,19 +1,20 @@
 # Gartic Draw Assistant
 
-A self-contained browser-console drawing helper for Gartic Phone. It can generate a full-color illustration from a prompt through Pollinations.ai, convert local or generated images into color pixel-art strokes, preview them, and attempt to select matching colors from the game's visible palette. A local keyword sketcher and optional browser-native AI vector generator are also included.
+A browser-console drawing helper for Gartic Phone. It can generate a full-color image from a prompt, trace smooth vector contours from generated/imported images, find visible game color swatches and labelled tools, and try the game's fill/bucket tool to color closed regions. It also retains a local keyword sketcher and an optional browser-native AI vector mode.
 
 ## Use it
 
-1. Open Gartic Phone and join a round where drawing assistance is welcome.
+1. Join a Gartic Phone drawing round where assistance is welcome.
 2. Open DevTools (`F12` or `Ctrl+Shift+I` / `Cmd+Option+I`) and choose **Console**.
-3. Open [`gartic-draw-assistant.js`](./gartic-draw-assistant.js), copy the whole file, and paste it into the console. Review code before running it. Some browsers require typing `allow pasting` first; only do that for code you have inspected and trust.
-4. Enter a description and select **Generate full-color image online**. This sends the prompt to Pollinations.ai and can take a while or be rate limited. Or import a local image. Choose **Color pixel-art** or **Monochrome outline**, then inspect the preview.
-5. Choose **Find drawing board**, select the game canvas if needed, and click **Draw on board**. If it doesn't respond, stop and try another **Input compatibility** mode (Pointer, Mouse, or both). The assistant attempts to find matching visible palette swatches. If it reports missed colors, keep the palette visible or choose colors manually. Press **Esc** to stop.
+3. Copy the entire current [`gartic-draw-assistant.js`](./gartic-draw-assistant.js) into the console. Running the updated script replaces an already-open assistant.
+4. Enter a prompt and click **Generate full-color image online**, or import a local image. Use the **Smooth color illustration** mode and inspect the preview.
+5. Click **Find drawing board**. The assistant reports visible palette swatches and labelled tools it could identify. Choose the correct canvas if multiple boards are listed, then click **Draw on board**. The default input mode sends both pointer and mouse events; if needed, stop and try Pointer-only or Mouse-only. Keep the game's palette/tool bar visible.
+6. You can run **Draw on board** again without reloading the script. Press **Esc** to stop.
 
-## Important limits
+## Limits
 
-- Online image generation sends the text prompt to Pollinations.ai. Do not enter private information. Imported local images are processed in the browser and are not sent to the generator.
-- The full-color conversion is pixel-art style, not an exact photo reproduction. It uses a limited palette and detects/attempts to click nearby palette swatches; it cannot guarantee the game exposes its palette in a detectable way.
-- Console scripts can dispatch synthetic pointer/mouse events, but cannot create trusted physical hardware clicks. Gartic Phone or browser security may reject these events, and the site's canvas/event handling can change. Input modes are best-effort compatibility options, not a guarantee.
-- The optional browser-native AI vector button only works where the experimental `LanguageModel` API is available. The local prompt sketcher is not generative AI.
-- Use drawing automation only where it is acceptable to the people in the room and consistent with the game's rules.
+- Online image generation sends the prompt text to Pollinations.ai. Do not enter private information. Local image files are processed in the browser and are not uploaded by this script.
+- Images are traced into smooth color contours and the script attempts to click nearby palette swatches and labelled fill/brush tools. Exact button discovery varies with Gartic's live interface; when it cannot identify the fill control, it draws contours only and asks you to use Fill manually.
+- The script dispatches synthetic events. Browser-console JavaScript cannot create trusted hardware mouse input, and Gartic may ignore synthetic strokes or tool clicks. If the game ignores them, a console-only script cannot force the game to accept them; use the preview as a guide or use a permitted desktop automation tool.
+- The optional browser-native AI vector mode depends on the experimental `LanguageModel` API. The keyword sketcher is not generative AI.
+- Use drawing assistance only where allowed by the game's rules and your room.

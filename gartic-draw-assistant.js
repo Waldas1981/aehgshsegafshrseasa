@@ -61,16 +61,16 @@
       $('div',{class:'gda-row',style:{marginTop:'8px'}},[styleSelect,$('button',{id:'gda-make',class:'gda-btn gda-secondary',text:'Make sketch'})]),
       $('div',{class:'gda-row',style:{marginTop:'8px'}},[$('button',{id:'gda-ai',class:'gda-btn gda-secondary',style:{flex:'1'},text:'✦ Generate vector with built-in AI'})]),
       $('div',{class:'gda-row',style:{marginTop:'8px'}},[$('button',{id:'gda-online',class:'gda-btn gda-primary',style:{flex:'1'},text:'🎨 Generate full-color image online'})]),
-      $('label',{class:'gda-label',text:'Import your own image'}),
+      $('label',{class:'gda-label',text:'Import image · smooth color/vector mode'}),
       $('div',{class:'gda-row'},[fileInput,$('button',{id:'gda-reset',class:'gda-btn gda-secondary',text:'Reset'})]),
-      $('select',{id:'gda-image-mode',style:{width:'100%',marginTop:'8px',background:'#0c0f1d',border:'1px solid #333954',borderRadius:'9px',padding:'8px'}},[$('option',{value:'color',text:'Color pixel-art (multiple colors)'}),$('option',{value:'outline',text:'Monochrome outline'})]),
+      $('select',{id:'gda-image-mode',style:{width:'100%',marginTop:'8px',background:'#0c0f1d',border:'1px solid #333954',borderRadius:'9px',padding:'8px'}},[$('option',{value:'color',text:'Smooth color illustration (fill tool)'}),$('option',{value:'outline',text:'Smooth monochrome outline'})]),
       $('label',{class:'gda-label',text:'Preview'}), preview,
       $('div',{class:'gda-row',style:{marginTop:'10px'}},[
         $('button',{id:'gda-attach',class:'gda-btn gda-secondary',text:'Find drawing board'}),
         $('button',{id:'gda-draw',class:'gda-btn gda-primary',text:'Draw on board'})
       ]),
       $('label',{class:'gda-label',text:'Input compatibility'}),
-      $('select',{id:'gda-input-mode'},[$('option',{value:'pointer',text:'Pointer events'}),$('option',{value:'mouse',text:'Mouse events'}),$('option',{value:'both',text:'Pointer + mouse (compatibility)'})]),
+      $('select',{id:'gda-input-mode'},[$('option',{value:'both',text:'Pointer + mouse (recommended)'}),$('option',{value:'pointer',text:'Pointer events'}),$('option',{value:'mouse',text:'Mouse events'})]),
       $('label',{class:'gda-label',text:'Drawing speed'}),
       $('input',{id:'gda-speed',class:'gda-range',type:'range',min:'0',max:'3',value:'2'}),
       canvasList,status,
@@ -79,7 +79,7 @@
   ]);
   document.body.append(root);
 
-  let paths = [], imageUrl = null, sourceImage = null, target = null, running = false, cancelled = false, paletteButtons = [];
+  let paths = [], fillSeeds = [], imageUrl = null, sourceImage = null, target = null, running = false, cancelled = false, paletteButtons = [];
   let selectedIndex = 0;
   const wait = ms => new Promise(r => setTimeout(r, ms));
   const setStatus = text => status.textContent = text;
@@ -90,7 +90,7 @@
   const curve = (pts,n=24) => { const out=[]; for(let i=0;i<=n;i++){const t=i/n,u=1-t;out.push([u*u*u*pts[0][0]+3*u*u*t*pts[1][0]+3*u*t*t*pts[2][0]+t*t*t*pts[3][0],u*u*u*pts[0][1]+3*u*u*t*pts[1][1]+3*u*t*t*pts[2][1]+t*t*t*pts[3][1]])} path(out); };
   const addSun = (x=.78,y=.2,r=.065) => { circle(x,y,r); for(let i=0;i<8;i++){const a=i*Math.PI/4;line(x+Math.cos(a)*r*1.35,y+Math.sin(a)*r*1.35,x+Math.cos(a)*r*1.8,y+Math.sin(a)*r*1.8)} };
   function makePrompt(text) {
-    paths=[]; const s=text.toLowerCase();
+    paths=[];fillSeeds=[]; const s=text.toLowerCase();
     const has=(...words)=>words.some(w=>s.includes(w));
     // A baseline and a few context cues give even short prompts a readable scene.
     if(has('sun','day','beach','summer','sunny')) addSun();
@@ -137,6 +137,30 @@
     ctx.lineCap='round';ctx.lineJoin='round';
     for(const pts of paths){ctx.strokeStyle=pts.color|| (styleSelect.value==='bold'?'#24283b':'#34394d');ctx.lineWidth=pts.color?Math.max(4,preview.height*.88/36):(styleSelect.value==='bold'?3:2.2);ctx.beginPath();ctx.moveTo(pts[0][0]*preview.width,pts[0][1]*preview.height);for(let i=1;i<pts.length;i++)ctx.lineTo(pts[i][0]*preview.width,pts[i][1]*preview.height);ctx.stroke()}
   }
+  function traceColorContours(ids,side,wanted){
+    const edges=[],key=(x,y)=>`${x},${y}`;
+    for(let y=0;y<side;y++)for(let x=0;x<side;x++)if(ids[y*side+x]===wanted){
+      if(y===0||ids[(y-1)*side+x]!==wanted)edges.push([[x,y],[x+1,y]]);
+      if(x===side-1||ids[y*side+x+1]!==wanted)edges.push([[x+1,y],[x+1,y+1]]);
+      if(y===side-1||ids[(y+1)*side+x]!==wanted)edges.push([[x+1,y+1],[x,y+1]]);
+      if(x===0||ids[y*side+x-1]!==wanted)edges.push([[x,y+1],[x,y]]);
+    }
+    const outgoing=new Map();edges.forEach((e,i)=>{const k=key(...e[0]);if(!outgoing.has(k))outgoing.set(k,[]);outgoing.get(k).push(i)});
+    const used=new Uint8Array(edges.length),contours=[];
+    for(let start=0;start<edges.length;start++){
+      if(used[start])continue;const first=edges[start][0],pts=[first,edges[start][1]];used[start]=1;let current=edges[start][1],previous=edges[start][0],guard=0;
+      while((current[0]!==first[0]||current[1]!==first[1])&&guard++<edges.length+2){
+        const choices=(outgoing.get(key(...current))||[]).filter(i=>!used[i]);if(!choices.length)break;
+        const pd=(current[0]-previous[0])===1?0:(current[1]-previous[1])===1?1:(current[0]-previous[0])===-1?2:3;
+        choices.sort((ia,ib)=>{const dir=i=>{const d=edges[i][1].map((v,k)=>v-current[k]);return d[0]===1?0:d[1]===1?1:d[0]===-1?2:3},rank=d=>({0:2,1:3,2:0,3:1})[(d-pd+4)%4];return rank(dir(ib))-rank(dir(ia))});
+        const next=choices[0];used[next]=1;previous=current;current=edges[next][1];pts.push(current);
+      }
+      if(pts.length<5||pts[pts.length-1][0]!==first[0]||pts[pts.length-1][1]!==first[1])continue;
+      // One Chaikin pass rounds the grid corners into smooth, editable pen paths.
+      const ring=pts.slice(0,-1),smooth=[];for(let i=0;i<ring.length;i++){const a=ring[i],b=ring[(i+1)%ring.length];smooth.push([a[0]*.75+b[0]*.25,a[1]*.75+b[1]*.25],[a[0]*.25+b[0]*.75,a[1]*.25+b[1]*.75])}smooth.push(smooth[0]);contours.push(smooth);
+    }
+    return contours;
+  }
   function processImage(file){
     if(!file?.type.startsWith('image/')) return setStatus('Please select an image file.');
     const url=URL.createObjectURL(file);processImageUrl(url,'Imported image',true);
@@ -154,7 +178,7 @@
         if(document.getElementById('gda-image-mode').value==='outline'){
           const gray=new Float32Array(side*side);for(let i=0;i<gray.length;i++)gray[i]=data[i*4]*.299+data[i*4+1]*.587+data[i*4+2]*.114;
           const edgeMap=new Set();for(let y=1;y<side-1;y++)for(let x=1;x<side-1;x++){const i=y*side+x,gx=-gray[i-side-1]+gray[i-side+1]-2*gray[i-1]+2*gray[i+1]-gray[i+side-1]+gray[i+side+1],gy=-gray[i-side-1]-2*gray[i-side]-gray[i-side+1]+gray[i+side-1]+2*gray[i+side]+gray[i+side+1];if(Math.hypot(gx,gy)>210)edgeMap.add(`${x},${y}`)}
-          paths=[];for(let y=1;y<side-1;y++){let x=1;while(x<side-1){if(!edgeMap.has(`${x},${y}`)){x++;continue}let end=x;while(end+1<side-1&&edgeMap.has(`${end+1},${y}`))end++;if(end-x>=1)path([[.04+x/side*.92,.04+y/side*.92],[.04+end/side*.92,.04+y/side*.92]]);x=end+2}}
+          paths=[];fillSeeds=[];for(let y=1;y<side-1;y++){let x=1;while(x<side-1){if(!edgeMap.has(`${x},${y}`)){x++;continue}let end=x;while(end+1<side-1&&edgeMap.has(`${end+1},${y}`))end++;if(end-x>=1)path([[.04+x/side*.92,.04+y/side*.92],[.04+end/side*.92,.04+y/side*.92]]);x=end+2}}
         }else{
           // Median-cut palette, with near-white background omitted, then row-runs become colored pen strokes.
           const pixels=[];for(let y=0;y<side;y++)for(let x=0;x<side;x++){const i=(y*side+x)*4,r=data[i],g=data[i+1],b=data[i+2],a=data[i+3];if(a>24&&!(r>239&&g>239&&b>239))pixels.push({x,y,r,g,b})}
@@ -164,12 +188,17 @@
           const palette=boxes.map(box=>({r:Math.round(box.reduce((n,p)=>n+p.r,0)/box.length),g:Math.round(box.reduce((n,p)=>n+p.g,0)/box.length),b:Math.round(box.reduce((n,p)=>n+p.b,0)/box.length)}));
           const nearest=p=>{let best=0,dist=Infinity;for(let i=0;i<palette.length;i++){const q=palette[i],d=(p.r-q.r)**2+(p.g-q.g)**2+(p.b-q.b)**2;if(d<dist){dist=d;best=i}}return best};
           const ids=new Int16Array(side*side).fill(-1);for(const p of pixels)ids[p.y*side+p.x]=nearest(p);
-          const swatches=palette.map(q=>`#${[q.r,q.g,q.b].map(v=>v.toString(16).padStart(2,'0')).join('')}`),segments=[];
-          for(let y=0;y<side;y++){let x=0;while(x<side){const id=ids[y*side+x];if(id<0){x++;continue}let end=x;while(end+1<side&&ids[y*side+end+1]===id)end++;segments.push({id,points:[[.04+x/side*.92,.04+y/side*.92],[.04+(end+1)/side*.92,.04+y/side*.92]]});x=end+1}}
-          paths=[];for(let id=0;id<swatches.length;id++)for(const seg of segments)if(seg.id===id){for(const dy of [-.22,0,.22])path(seg.points.map(([x,y])=>[x,Math.max(.03,Math.min(.97,y+dy/side))]),swatches[id])}
+          const swatches=palette.map(q=>`#${[q.r,q.g,q.b].map(v=>v.toString(16).padStart(2,'0')).join('')}`);
+          paths=[];fillSeeds=[];
+          // Trace connected color boundaries as smoothed vector contours instead of pixel scanlines.
+          for(let id=0;id<swatches.length;id++)for(const contour of traceColorContours(ids,side,id))path(contour.map(([x,y])=>[.04+x/side*.92,.04+y/side*.92]),swatches[id]);
+          // Pick one seed in each useful connected region for the game's bucket/fill tool.
+          const seen=new Uint8Array(side*side),regions=new Map();
+          for(let i=0;i<ids.length;i++){const id=ids[i];if(id<0||seen[i])continue;const queue=[i];seen[i]=1;let head=0,sx=0,sy=0,count=0;while(head<queue.length){const cur=queue[head++],x=cur%side,y=(cur/side)|0;sx+=x;sy+=y;count++;for(const n of [x?cur-1:-1,x+1<side?cur+1:-1,y?cur-side:-1,y+1<side?cur+side:-1])if(n>=0&&!seen[n]&&ids[n]===id){seen[n]=1;queue.push(n)}}if(count>=3){if(!regions.has(id))regions.set(id,[]);regions.get(id).push({count,x:sx/count,y:sy/count})}}
+          for(const [id,parts] of regions)for(const part of parts.sort((a,b)=>b.count-a.count).slice(0,7))fillSeeds.push({color:swatches[id],x:.04+(part.x+.5)/side*.92,y:.04+(part.y+.5)/side*.92});
         }
         if(!paths.length)throw new Error('No usable drawing strokes detected. Try a clearer image.');drawPreview();
-        setStatus(`${label}: ${paths.length} ${document.getElementById('gda-image-mode').value==='color'?'colored pixel-art':'outline'} strokes ready. Review preview, then draw.`);done(true);
+        setStatus(`${label}: ${paths.length} ${document.getElementById('gda-image-mode').value==='color'?'smoothed color contours':'outline'} strokes ready. Review preview, then draw.`);done(true);
       }catch(e){setStatus(`Could not process image: ${e.message}`);done(false)}
     };
     img.onerror=()=>{setStatus('Could not load the image. Online provider may block this browser or have a temporary error.');done(false)};img.src=src;
@@ -177,7 +206,7 @@
   async function generateOnlineImage(){
     const idea=prompt.value.trim();if(!idea)return setStatus('Describe the picture you want first.');
     const btn=document.getElementById('gda-online');btn.disabled=true;btn.textContent='Generating image…';setStatus('Sending your prompt to Pollinations.ai. Image generation can take a little while…');
-    const artPrompt=`High quality, colorful, charming illustration of: ${idea}. Single clear central subject, rich vivid colors, beautiful polished storybook digital art, clean bold outlines, simple light background, no lettering, no words, no watermark. Designed to be recognizable as small color pixel art.`;
+    const artPrompt=`High quality, colorful, charming illustration of: ${idea}. Single clear central subject, rich vivid colors, beautiful polished storybook digital art, clean bold outlines, simple light background, no lettering, no words, no watermark. Use large smooth shapes and closed color regions that can be vector-traced and filled; avoid pixel art.`;
     const url=new URL(`https://image.pollinations.ai/prompt/${encodeURIComponent(artPrompt)}`);url.searchParams.set('width','768');url.searchParams.set('height','768');url.searchParams.set('model','flux');url.searchParams.set('nologo','true');url.searchParams.set('seed',String(Math.floor(Math.random()*2147483647)));
     await new Promise(resolve=>processImageUrl(url.href,'AI image',false,resolve));btn.disabled=false;btn.textContent='🎨 Generate full-color image online';
   }
@@ -187,18 +216,29 @@
     canvasList.replaceChildren();
     if(!candidates.length){target=null;setStatus('No visible drawing canvas found. Enter an active drawing round and try again.');return}
     candidates.forEach((c,i)=>{const r=c.getBoundingClientRect(),b=$('button',{class:'gda-btn gda-secondary',style:{padding:'5px 8px',margin:'5px 5px 0 0',fontSize:'10px'},text:`Board ${i+1} · ${Math.round(r.width)}×${Math.round(r.height)}`});b.addEventListener('click',()=>{target=c;selectedIndex=i;[...canvasList.children].forEach(x=>x.style.outline='');b.style.outline='2px solid #9b87ff';setStatus(`Board ${i+1} selected. Check the preview, then draw.`)});canvasList.append(b)});
-    target=candidates[Math.min(selectedIndex,candidates.length-1)];canvasList.firstChild?.click();
+    target=candidates[Math.min(selectedIndex,candidates.length-1)];canvasList.firstChild?.click();paletteButtons=scanGamePalette();setStatus(`Board selected · ${describeGameControls()}.`);
   }
-  function parseRgb(value){const m=String(value).match(/rgba?\(\s*(\d+)\D+(\d+)\D+(\d+)/i);return m?[+m[1],+m[2],+m[3]]:null}
+  function parseRgb(value){const m=String(value).match(/rgba?\(\s*(\d+)\D+(\d+)\D+(\d+)(?:\D+([\d.]+))?/i);if(!m||m[4]!==undefined&&+m[4]===0)return null;return[+m[1],+m[2],+m[3]]}
   function scanGamePalette(){
     if(!target)return [];
-    const board=target.getBoundingClientRect(),selector='button,[role="button"],[title],[aria-label],[class*="color" i],[class*="swatch" i],[style*="background"]';
-    const list=[...new Set(document.querySelectorAll(selector))].filter(el=>!root.contains(el)).map(el=>{
-      const r=el.getBoundingClientRect(),st=getComputedStyle(el),rgb=parseRgb(st.backgroundColor);
-      const nearX=Math.max(0,board.left-r.right,r.left-board.right),nearY=Math.max(0,board.top-r.bottom,r.top-board.bottom);
-      return{el,r,rgb,nearX,nearY};
-    }).filter(o=>o.rgb&&o.r.width>=8&&o.r.width<=64&&o.r.height>=8&&o.r.height<=64&&o.nearX<420&&o.nearY<300&&getComputedStyle(o.el).visibility!=='hidden'&&getComputedStyle(o.el).display!=='none');
+    const board=target.getBoundingClientRect(),selector='button,[role="button"],[title],[aria-label],div,span,li';
+    const list=[];for(const el of document.querySelectorAll(selector)){
+      if(root.contains(el))continue;const r=el.getBoundingClientRect();
+      if(r.width<8||r.width>72||r.height<8||r.height>72)continue;
+      const nearX=Math.max(0,board.left-r.right,r.left-board.right),nearY=Math.max(0,board.top-r.bottom,r.top-board.bottom);if(nearX>=480||nearY>=350)continue;
+      const st=getComputedStyle(el);if(st.visibility==='hidden'||st.display==='none'||+st.opacity===0)continue;
+      const before=getComputedStyle(el,'::before'),rgb=parseRgb(st.backgroundColor)||parseRgb(st.fill)||parseRgb(before.backgroundColor)||parseRgb(before.fill);
+      if(rgb)list.push({el,r,rgb,nearX,nearY});
+    }
     return list;
+  }
+  function findGameTool(pattern){
+    const nodes=[...document.querySelectorAll('button,[role="button"],[title],[aria-label]')].filter(el=>!root.contains(el));
+    return nodes.find(el=>{const label=[el.getAttribute('aria-label'),el.getAttribute('title'),el.innerText,el.className].filter(x=>typeof x==='string').join(' ').toLowerCase();return pattern.test(label)&&el.getBoundingClientRect().width>0&&getComputedStyle(el).visibility!=='hidden'})||null;
+  }
+  function describeGameControls(){
+    const names=[['pencil|brush|\bpen\b|draw','pen'],['eraser','eraser'],['fill|bucket|flood','fill'],['undo','undo'],['redo','redo'],['clear|trash','clear']].filter(([re])=>findGameTool(new RegExp(re,'i'))).map(([,name])=>name);
+    return `${paletteButtons.length} possible color swatches${names.length?`; controls: ${names.join(', ')}`:''}`;
   }
   function selectGameColor(hex){
     if(!paletteButtons.length)paletteButtons=scanGamePalette();
@@ -222,19 +262,22 @@
     if(!paths.length)makePrompt(prompt.value||''); if(!paths.length)return;
     running=true;cancelled=false;const btn=document.getElementById('gda-draw');btn.textContent='Stop drawing';btn.classList.add('gda-danger');
     const rect=target.getBoundingClientRect(), delay=[18,8,2,0][+document.getElementById('gda-speed').value];paletteButtons=scanGamePalette();
-    setStatus(`Drawing ${paths.length} strokes… matching game colors where possible. Press Esc to stop.`);
+    setStatus(`Drawing ${paths.length} vector strokes… matching game tools and colors. Press Esc to stop.`);
     try{
-      let activeColor=null;const missedColors=new Set();
+      const missedColors=new Set(),pencilTool=findGameTool(/pencil|brush|\bpen\b|draw/i),fillTool=findGameTool(/fill|bucket|flood/i);if(pencilTool)pencilTool.click();
+      let activeColor=null;
       for(let k=0;k<paths.length;k++){
         if(cancelled||!target.isConnected)break;
         const pts=paths[k];if(pts.color&&pts.color!==activeColor){const found=selectGameColor(pts.color);activeColor=pts.color;if(found)await wait(35);else missedColors.add(pts.color)}
         const coords=pts.map(([x,y])=>[rect.left+x*rect.width,rect.top+y*rect.height]);
+        if(k===0){const first=coords[0],init={bubbles:true,cancelable:true,composed:true,view:window,clientX:first[0],clientY:first[1],pointerId:7,pointerType:'mouse',isPrimary:true,button:0,buttons:1};if(typeof PointerEvent==='function')target.dispatchEvent(new PointerEvent('pointerover',init));target.dispatchEvent(new MouseEvent('mouseover',init))}
         sendInput('pointerdown',...coords[0]);
         for(let i=1;i<coords.length;i++){if(cancelled)break;sendInput('pointermove',...coords[i]);if(delay)await wait(delay)}
         sendInput('pointerup',...coords[coords.length-1]);
         if(delay>0)await wait(Math.max(4,delay));
       }
-      setStatus(cancelled?'Stopped. You can resume with Draw on board.':missedColors.size?`Drawing sent, but ${missedColors.size} color(s) were not found in the game's visible palette. Check the board or choose colors manually.`:'Finished sending input. Check whether strokes appeared; if not, try another input mode.');
+      let filled=0;if(!cancelled&&fillTool&&fillSeeds.length){for(const seed of fillSeeds){if(cancelled)break;if(seed.color&&seed.color!==activeColor){if(selectGameColor(seed.color))await wait(35);else missedColors.add(seed.color);activeColor=seed.color}fillTool.click();await wait(20);const x=rect.left+seed.x*rect.width,y=rect.top+seed.y*rect.height;sendInput('pointerdown',x,y);sendInput('pointerup',x,y);target.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,composed:true,view:window,clientX:x,clientY:y,button:0,buttons:0}));filled++;await wait(12)}}
+      setStatus(cancelled?'Stopped. You can resume with Draw on board.':missedColors.size?`Sent ${paths.length} vector strokes${filled?` and ${filled} bucket fills`:''}; ${missedColors.size} color(s) did not match visible swatches. Confirm the board or choose colors manually.`:fillSeeds.length&&!fillTool?`Sent ${paths.length} smooth color contours, but no fill/bucket button was detected. Try the Fill tool manually for solid color.`:`Sent ${paths.length} smooth strokes${filled?` and ${filled} fills`:''}. Check the board; if blank, try another input mode.`);
     }catch(e){setStatus(`Drawing stopped: ${e.message}`)}finally{running=false;btn.textContent='Draw on board';btn.classList.remove('gda-danger')}
   }
   async function generateWithBuiltInAI(){
@@ -254,7 +297,7 @@
       if(!Array.isArray(json.paths))throw new Error('The model response did not contain paths.');
       const clean=json.paths.slice(0,80).map(p=>Array.isArray(p)?p.slice(0,50).filter(q=>Array.isArray(q)&&q.length>=2&&Number.isFinite(+q[0])&&Number.isFinite(+q[1])).map(q=>[Math.max(0,Math.min(1,+q[0])),Math.max(0,Math.min(1,+q[1]))]):[]).filter(p=>p.length>1);
       if(!clean.length)throw new Error('The model returned no usable line paths.');
-      paths=clean;drawPreview();setStatus(`Built-in AI sketch ready · ${paths.length} strokes. Check it in preview, then draw.`);
+      paths=clean;fillSeeds=[];drawPreview();setStatus(`Built-in AI sketch ready · ${paths.length} strokes. Check it in preview, then draw.`);
     }catch(e){setStatus(`Built-in AI could not generate a sketch: ${e.message}`)}
     finally{try{session?.destroy()}catch{} aiButton.disabled=false;aiButton.textContent='✦ Generate with built-in AI'}
   }
@@ -262,7 +305,7 @@
   document.getElementById('gda-ai').onclick=generateWithBuiltInAI;
   document.getElementById('gda-attach').onclick=findBoards;
   document.getElementById('gda-draw').onclick=draw;
-  document.getElementById('gda-reset').onclick=()=>{paths=[];prompt.value='';fileInput.value='';if(imageUrl?.startsWith('blob:'))URL.revokeObjectURL(imageUrl);imageUrl=null;sourceImage=null;drawPreview();setStatus('Preview cleared.')};
+  document.getElementById('gda-reset').onclick=()=>{paths=[];fillSeeds=[];prompt.value='';fileInput.value='';if(imageUrl?.startsWith('blob:'))URL.revokeObjectURL(imageUrl);imageUrl=null;sourceImage=null;drawPreview();setStatus('Preview cleared.')};
   fileInput.addEventListener('change',e=>processImage(e.target.files[0]));
   document.getElementById('gda-online').onclick=generateOnlineImage;
   document.getElementById('gda-image-mode').addEventListener('change',()=>{if(sourceImage)processImageUrl(sourceImage,'Image',sourceImage.startsWith('blob:'))});
