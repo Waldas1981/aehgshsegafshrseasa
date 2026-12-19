@@ -30,8 +30,8 @@
     #gda-close{border:0;background:#ffffff12;border-radius:9px;width:30px;height:30px;cursor:pointer;font-size:18px}
     #gda-body{padding:14px 16px 16px} .gda-label{display:block;margin:12px 0 6px;color:#c6cbe0;font-weight:650;font-size:11px;letter-spacing:.35px;text-transform:uppercase}
     #gda-prompt{width:100%;height:66px;resize:vertical;background:#0c0f1d;border:1px solid #333954;border-radius:10px;padding:10px;outline:none}
-    #gda-prompt:focus,#gda-style:focus,#gda-input-mode:focus{border-color:#8c77ff} .gda-row{display:flex;gap:8px;align-items:center}
-    #gda-style,#gda-input-mode{flex:1;background:#0c0f1d;border:1px solid #333954;border-radius:9px;padding:8px}
+    #gda-prompt:focus,#gda-style:focus,#gda-input-mode:focus,#gda-tool-select:focus{border-color:#8c77ff} .gda-row{display:flex;gap:8px;align-items:center}
+    #gda-style,#gda-input-mode,#gda-tool-select{flex:1;background:#0c0f1d;border:1px solid #333954;border-radius:9px;padding:8px}
     .gda-btn{border:0;border-radius:10px;padding:9px 11px;cursor:pointer;font-weight:700;transition:transform .12s,filter .12s}
     .gda-btn:hover{filter:brightness(1.1);transform:translateY(-1px)} .gda-primary{background:linear-gradient(135deg,#8f76ff,#5d6dff);color:white!important;flex:1}
     .gda-secondary{background:#292e47;color:#e8eaff!important} .gda-danger{background:#542c3b;color:#ffdce4!important}
@@ -69,6 +69,8 @@
         $('button',{id:'gda-attach',class:'gda-btn gda-secondary',text:'Find drawing board'}),
         $('button',{id:'gda-draw',class:'gda-btn gda-primary',text:'Draw on board'})
       ]),
+      $('label',{class:'gda-label',text:'Gartic tool selector'}),
+      $('div',{class:'gda-row'},[$('select',{id:'gda-tool-select'},['Pencil','Eraser','Rectangle','Circle','Line','Eyedropper','Fill','Undo','Redo'].map(x=>$('option',{value:x.toLowerCase(),text:x}))),$('button',{id:'gda-tool-activate',class:'gda-btn gda-secondary',text:'Select tool'})]),
       $('label',{class:'gda-label',text:'Input compatibility'}),
       $('select',{id:'gda-input-mode'},[$('option',{value:'both',text:'Pointer + mouse (recommended)'}),$('option',{value:'pointer',text:'Pointer events'}),$('option',{value:'mouse',text:'Mouse events'})]),
       $('label',{class:'gda-label',text:'Drawing speed'}),
@@ -219,15 +221,54 @@
     target=candidates[Math.min(selectedIndex,candidates.length-1)];canvasList.firstChild?.click();paletteButtons=scanGamePalette();setStatus(`Board selected · ${describeGameControls()}.`);
   }
   function parseRgb(value){const m=String(value).match(/rgba?\(\s*(\d+)\D+(\d+)\D+(\d+)(?:\D+([\d.]+))?/i);if(!m||m[4]!==undefined&&+m[4]===0)return null;return[+m[1],+m[2],+m[3]]}
+  function spatialToolPoint(name){
+    if(!target?.isConnected)return null;
+    const map={pencil:[0,0],eraser:[0,1],rectangle:[1,0],circle:[1,1],ellipse:[1,1],line:[2,0],eyedropper:[2,1],fill:[3,0],undo:[4,0],redo:[4,1]};
+    const slot=map[name];if(!slot)return null;const r=target.getBoundingClientRect(),rowY=[.20,.345,.49,.63,.77][slot[0]],colX=[.066,.14][slot[1]];
+    return[r.right+r.width*colX,r.top+r.height*rowY];
+  }
+  function fireUIActivation(el,x,y){
+    if(!el||root.contains(el))return false;
+    const init={bubbles:true,cancelable:true,composed:true,view:window,clientX:x,clientY:y,button:0,buttons:1,pointerId:17,pointerType:'mouse',isPrimary:true};
+    try{
+      if(typeof PointerEvent==='function')el.dispatchEvent(new PointerEvent('pointerdown',init));
+      el.dispatchEvent(new MouseEvent('mousedown',init));
+      if(typeof PointerEvent==='function')el.dispatchEvent(new PointerEvent('pointerup',{...init,buttons:0,pressure:0}));
+      el.dispatchEvent(new MouseEvent('mouseup',{...init,buttons:0}));
+      el.dispatchEvent(new MouseEvent('click',{...init,buttons:0}));return true;
+    }catch{return false}
+  }
+  function pageElementAt(x,y){const old=root.style.visibility;root.style.visibility='hidden';const hit=document.elementFromPoint(x,y);root.style.visibility=old;return hit}
+  function activateAt(x,y){
+    const hit=pageElementAt(x,y);if(!hit||hit===document.body||hit===document.documentElement||root.contains(hit)||target?.contains(hit))return false;
+    const el=hit.closest?.('button,[role="button"]')||hit;return fireUIActivation(el,x,y);
+  }
+  function selectGameTool(name){
+    const patterns={pencil:/pencil|brush|\\bpen\\b|draw/i,eraser:/eraser/i,rectangle:/rectangle|rect/i,circle:/circle|ellipse/i,line:/line/i,eyedropper:/eyedropper|color.?picker|dropper/i,fill:/fill|bucket|flood/i,undo:/undo/i,redo:/redo/i};
+    const labelled=findGameTool(patterns[name]||new RegExp(name,'i'));if(labelled){try{labelled.click();return true}catch{}}
+    const point=spatialToolPoint(name);return point?activateAt(...point):false;
+  }
+  function spatialPalette(){
+    if(!target?.isConnected)return [];
+    const r=target.getBoundingClientRect(),xs=[-.153,-.104,-.056],ys=[.18,.274,.365,.459,.55,.642];
+    const fallback=[['#000000','#555555','#0055bb'],['#ffffff','#aaaaaa','#16c7ea'],['#007f2e','#b60000','#8f3e00'],['#00b94b','#ff002f','#ff7a28'],['#a56616','#a00058','#cc6666'],['#ffca28','#ff0080','#ffb4b8']];
+    const out=[];for(let row=0;row<ys.length;row++)for(let col=0;col<xs.length;col++){
+      const x=r.left+r.width*xs[col],y=r.top+r.height*ys[row],hit=pageElementAt(x,y);
+      if(!hit||root.contains(hit)||target.contains(hit)||hit===document.body)continue;
+      let rgb=null,node=hit;for(let depth=0;node&&depth<5;depth++,node=node.parentElement){const st=getComputedStyle(node);rgb=parseRgb(st.backgroundColor)||(node.namespaceURI==='http://www.w3.org/2000/svg'?parseRgb(st.fill):null);if(rgb)break}
+      const el=hit.closest?.('button,[role="button"]')||hit;out.push({el,rgb:rgb||parseRgb(fallback[row][col]),x,y,spatial:true});
+    }
+    return out;
+  }
   function scanGamePalette(){
     if(!target)return [];
     const board=target.getBoundingClientRect(),selector='button,[role="button"],[title],[aria-label],div,span,li';
-    const list=[];for(const el of document.querySelectorAll(selector)){
+    const list=spatialPalette();for(const el of document.querySelectorAll(selector)){
       if(root.contains(el))continue;const r=el.getBoundingClientRect();
       if(r.width<8||r.width>72||r.height<8||r.height>72)continue;
       const nearX=Math.max(0,board.left-r.right,r.left-board.right),nearY=Math.max(0,board.top-r.bottom,r.top-board.bottom);if(nearX>=480||nearY>=350)continue;
       const st=getComputedStyle(el);if(st.visibility==='hidden'||st.display==='none'||+st.opacity===0)continue;
-      const before=getComputedStyle(el,'::before'),rgb=parseRgb(st.backgroundColor)||parseRgb(st.fill)||parseRgb(before.backgroundColor)||parseRgb(before.fill);
+      const before=getComputedStyle(el,'::before'),svg=el.namespaceURI==='http://www.w3.org/2000/svg',rgb=parseRgb(st.backgroundColor)||(svg?parseRgb(st.fill):null)||parseRgb(before.backgroundColor)||(svg?parseRgb(before.fill):null);
       if(rgb)list.push({el,r,rgb,nearX,nearY});
     }
     return list;
@@ -238,7 +279,7 @@
   }
   function describeGameControls(){
     const names=[['pencil|brush|\bpen\b|draw','pen'],['eraser','eraser'],['fill|bucket|flood','fill'],['undo','undo'],['redo','redo'],['clear|trash','clear']].filter(([re])=>findGameTool(new RegExp(re,'i'))).map(([,name])=>name);
-    return `${paletteButtons.length} possible color swatches${names.length?`; controls: ${names.join(', ')}`:''}`;
+    return `${paletteButtons.length} possible color swatches; mapped the 2×5 Gartic tool grid${names.length?`; labelled controls: ${names.join(', ')}`:''}`;
   }
   function selectGameColor(hex){
     if(!paletteButtons.length)paletteButtons=scanGamePalette();
@@ -247,7 +288,7 @@
     for(const item of paletteButtons){const d=item.rgb.reduce((sum,c,i)=>sum+(c-wanted[i])**2,0);if(d<dist){dist=d;best=item}}
     // Avoid selecting an unrelated game control when no reasonably close swatch exists.
     if(!best||dist>190**2)return false;
-    try{best.el.click();return true}catch{return false}
+    if(best.spatial)return activateAt(best.x,best.y);try{best.el.click();return true}catch{return false}
   }
   function sendInput(type,x,y){
     const mode=document.getElementById('gda-input-mode').value;
@@ -264,7 +305,7 @@
     const rect=target.getBoundingClientRect(), delay=[18,8,2,0][+document.getElementById('gda-speed').value];paletteButtons=scanGamePalette();
     setStatus(`Drawing ${paths.length} vector strokes… matching game tools and colors. Press Esc to stop.`);
     try{
-      const missedColors=new Set(),pencilTool=findGameTool(/pencil|brush|\bpen\b|draw/i),fillTool=findGameTool(/fill|bucket|flood/i);if(pencilTool)pencilTool.click();
+      const missedColors=new Set(),fillTool=findGameTool(/fill|bucket|flood/i)||spatialToolPoint('fill');selectGameTool('pencil');
       let activeColor=null;
       for(let k=0;k<paths.length;k++){
         if(cancelled||!target.isConnected)break;
@@ -276,7 +317,7 @@
         sendInput('pointerup',...coords[coords.length-1]);
         if(delay>0)await wait(Math.max(4,delay));
       }
-      let filled=0;if(!cancelled&&fillTool&&fillSeeds.length){for(const seed of fillSeeds){if(cancelled)break;if(seed.color&&seed.color!==activeColor){if(selectGameColor(seed.color))await wait(35);else missedColors.add(seed.color);activeColor=seed.color}fillTool.click();await wait(20);const x=rect.left+seed.x*rect.width,y=rect.top+seed.y*rect.height;sendInput('pointerdown',x,y);sendInput('pointerup',x,y);target.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,composed:true,view:window,clientX:x,clientY:y,button:0,buttons:0}));filled++;await wait(12)}}
+      let filled=0;if(!cancelled&&fillTool&&fillSeeds.length){for(const seed of fillSeeds){if(cancelled)break;if(seed.color&&seed.color!==activeColor){if(selectGameColor(seed.color))await wait(35);else missedColors.add(seed.color);activeColor=seed.color}selectGameTool('fill');await wait(20);const x=rect.left+seed.x*rect.width,y=rect.top+seed.y*rect.height;sendInput('pointerdown',x,y);sendInput('pointerup',x,y);target.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,composed:true,view:window,clientX:x,clientY:y,button:0,buttons:0}));filled++;await wait(12)}}
       setStatus(cancelled?'Stopped. You can resume with Draw on board.':missedColors.size?`Sent ${paths.length} vector strokes${filled?` and ${filled} bucket fills`:''}; ${missedColors.size} color(s) did not match visible swatches. Confirm the board or choose colors manually.`:fillSeeds.length&&!fillTool?`Sent ${paths.length} smooth color contours, but no fill/bucket button was detected. Try the Fill tool manually for solid color.`:`Sent ${paths.length} smooth strokes${filled?` and ${filled} fills`:''}. Check the board; if blank, try another input mode.`);
     }catch(e){setStatus(`Drawing stopped: ${e.message}`)}finally{running=false;btn.textContent='Draw on board';btn.classList.remove('gda-danger')}
   }
@@ -305,6 +346,7 @@
   document.getElementById('gda-ai').onclick=generateWithBuiltInAI;
   document.getElementById('gda-attach').onclick=findBoards;
   document.getElementById('gda-draw').onclick=draw;
+  document.getElementById('gda-tool-activate').onclick=()=>{const tool=document.getElementById('gda-tool-select').value;const ok=selectGameTool(tool);setStatus(ok?`Selected Gartic ${tool} tool.`:`Could not locate the ${tool} tool. Click Find drawing board first and ensure the toolbar is visible.`)};
   document.getElementById('gda-reset').onclick=()=>{paths=[];fillSeeds=[];prompt.value='';fileInput.value='';if(imageUrl?.startsWith('blob:'))URL.revokeObjectURL(imageUrl);imageUrl=null;sourceImage=null;drawPreview();setStatus('Preview cleared.')};
   fileInput.addEventListener('change',e=>processImage(e.target.files[0]));
   document.getElementById('gda-online').onclick=generateOnlineImage;
