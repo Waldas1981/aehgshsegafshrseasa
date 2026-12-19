@@ -606,7 +606,12 @@
   function sendClick(x,y){const receiver=eventReceiverAt(x,y);receiver.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,composed:true,view:window,clientX:x,clientY:y,button:0,buttons:0}))}
   async function draw(){
     if(running){cancelled=true;return} if(!target?.isConnected){findBoards();if(!target)return}
-    if(!paths.length)makePrompt(prompt.value||''); if(!paths.length)return;
+    if(!paths.length){
+      // Never replace a failed image import/generation with the generic smile sketch.
+      if(sourceImage){setStatus('The image source is present, but its drawing paths were not prepared. Check the image-processing message above, then re-import or regenerate; Draw will not substitute the default face.');return}
+      makePrompt(prompt.value||'');
+    }
+    if(!paths.length)return;
     running=true;cancelled=false;const btn=document.getElementById('gda-draw');btn.textContent='Stop drawing';btn.classList.add('gda-danger');
     const rect=target.getBoundingClientRect(), delay=[18,8,2,0][+document.getElementById('gda-speed').value];paletteButtons=scanGamePalette();
     setStatus(document.getElementById('gda-input-mode').value==='socket'?`Preparing ${fillTrees.length} compact color-fill batches and ${paths.length+outlinePaths.length} detailed contour strokes. Press Esc to stop.`:`Drawing ${paths.length} planned strokes in hand-routed layers… matching game tools and colors. Press Esc to stop.`);
