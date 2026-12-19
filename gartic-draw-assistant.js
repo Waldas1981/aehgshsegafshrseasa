@@ -751,7 +751,7 @@
       if(mode.startsWith('socket')){
         setStatus(`Sending a small Tool 1/3 test stroke through the captured Gartic socket (${mode==='socket'?'fills + contours':mode==='socket-bucket'?'contours + native bucket':'contours only'})…`);
         await sendGameSocketStroke(socketCanvasPoints([[.46,.5],[.5,.5],[.54,.5]]),'#000000',120);
-        setStatus('Socket test packets sent and echoed on your local board. Check whether the game broadcasts/saves the stroke; send() is not a server acknowledgement.');
+        setStatus(mode==='socket-bucket'?`Socket contour test sent. Native Fill tool ${findGameTool(/fill|bucket|flood/i)||spatialToolPoint('fill')?'was detected':'was not detected'}; test its color fill by drawing the full image in this mode, which clicks every region seed. Synthetic clicks may be ignored.`:'Socket test packets sent and echoed on your local board. Check whether the game broadcasts/saves the stroke; send() is not a server acknowledgement.');
       }else{
         button.textContent='Holding test stroke…';selectGameTool('pencil');selectGameTool('brush-size-3');selectGameColor('#000000');
         setStatus(`Pressing and holding the synthetic mouse button while dragging across the board (${modeSelect.selectedOptions[0].textContent})…`);
