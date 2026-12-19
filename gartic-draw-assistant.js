@@ -1,0 +1,201 @@
+/*
+ * Gartic Draw Assistant — paste this whole file into the browser DevTools console
+ * while you are in a Gartic Phone drawing round.
+ *
+ * Local-only helper: prompts are turned into simple vector sketches and imported
+ * images are reduced to an edge drawing in your browser. No API key or upload.
+ * Synthetic pointer events may be ignored by the game or by browser security;
+ * use the preview as a tracing guide if that happens. Use only where automation
+ * is welcome by everyone in the room.
+ */
+(() => {
+  const KEY = '__garticDrawAssistant';
+  if (window[KEY]) { window[KEY].destroy(); return; }
+
+  const $ = (tag, attrs = {}, children = []) => {
+    const el = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (k === 'style') Object.assign(el.style, v);
+      else if (k.startsWith('on')) el.addEventListener(k.slice(2).toLowerCase(), v);
+      else if (k === 'text') el.textContent = v;
+      else el.setAttribute(k, v);
+    }
+    for (const child of children) el.append(child);
+    return el;
+  };
+  const css = `
+    #gda-root{position:fixed;z-index:2147483647;right:20px;top:20px;width:340px;max-height:calc(100vh - 40px);overflow:auto;color:#f5f7ff;background:#111426;border:1px solid #343957;border-radius:18px;box-shadow:0 18px 60px #0009;font:13px/1.45 Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,sans-serif;}
+    #gda-root *{box-sizing:border-box} #gda-root button,#gda-root input,#gda-root select,#gda-root textarea{font:inherit;color:inherit}
+    #gda-head{position:sticky;top:0;z-index:2;padding:14px 16px;background:linear-gradient(120deg,#1d2240,#171a2d);border-bottom:1px solid #303550;display:flex;align-items:center;justify-content:space-between;cursor:grab}
+    #gda-brand{font-size:15px;font-weight:750;letter-spacing:.1px} #gda-sub{color:#a9b0cb;font-size:11px;margin-top:2px}
+    #gda-close{border:0;background:#ffffff12;border-radius:9px;width:30px;height:30px;cursor:pointer;font-size:18px}
+    #gda-body{padding:14px 16px 16px} .gda-label{display:block;margin:12px 0 6px;color:#c6cbe0;font-weight:650;font-size:11px;letter-spacing:.35px;text-transform:uppercase}
+    #gda-prompt{width:100%;height:66px;resize:vertical;background:#0c0f1d;border:1px solid #333954;border-radius:10px;padding:10px;outline:none}
+    #gda-prompt:focus,#gda-style:focus{border-color:#8c77ff} .gda-row{display:flex;gap:8px;align-items:center}
+    #gda-style{flex:1;background:#0c0f1d;border:1px solid #333954;border-radius:9px;padding:8px}
+    .gda-btn{border:0;border-radius:10px;padding:9px 11px;cursor:pointer;font-weight:700;transition:transform .12s,filter .12s}
+    .gda-btn:hover{filter:brightness(1.1);transform:translateY(-1px)} .gda-primary{background:linear-gradient(135deg,#8f76ff,#5d6dff);color:white!important;flex:1}
+    .gda-secondary{background:#292e47;color:#e8eaff!important} .gda-danger{background:#542c3b;color:#ffdce4!important}
+    #gda-preview{display:block;width:100%;height:158px;background:#f8f8fb;border:1px solid #353a54;border-radius:11px;margin-top:10px;touch-action:none}
+    #gda-file{max-width:180px;font-size:11px;color:#afb6d1} .gda-range{width:100%;accent-color:#8f76ff}
+    #gda-status{font-size:11px;color:#b7bfd9;min-height:32px;padding:9px 10px;margin-top:10px;background:#0c0f1d;border-radius:9px}
+    #gda-note{font-size:10px;color:#929ab8;margin-top:9px} #gda-list{font-size:11px;color:#aeb6d2;max-height:70px;overflow:auto;margin-top:6px}
+    #gda-root input[type=range]{vertical-align:middle} #gda-root input[type=file]::file-selector-button{background:#292e47;border:0;border-radius:7px;padding:6px;color:#fff;margin-right:7px;cursor:pointer}
+  `;
+  const style = $('style', {text: css}); document.head.append(style);
+  const prompt = $('textarea', {id:'gda-prompt', placeholder:'Try: a cat riding a rocket, a sunny house, or a fish under the sea'});
+  const preview = $('canvas', {id:'gda-preview', width:'640', height:'300'});
+  const ctx = preview.getContext('2d');
+  const status = $('div', {id:'gda-status', text:'Ready. Describe a sketch or import an image.'});
+  const styleSelect = $('select', {id:'gda-style'}, [
+    $('option',{value:'clean',text:'Clean outline'}), $('option',{value:'cute',text:'Cute & rounded'}), $('option',{value:'bold',text:'Bold sketch'})
+  ]);
+  const fileInput = $('input',{id:'gda-file',type:'file',accept:'image/*'});
+  const canvasList = $('div',{id:'gda-list'});
+  const root = $('div',{id:'gda-root'},[
+    $('div',{id:'gda-head'},[
+      $('div',{},[$('div',{id:'gda-brand',text:'✦ Gartic Draw Assistant'}),$('div',{id:'gda-sub',text:'Local sketch builder · no uploads'})]),
+      $('button',{id:'gda-close',title:'Close assistant',text:'×'})
+    ]),
+    $('div',{id:'gda-body'},[
+      $('label',{class:'gda-label',text:'Drawing prompt'}), prompt,
+      $('div',{class:'gda-row',style:{marginTop:'8px'}},[styleSelect,$('button',{id:'gda-make',class:'gda-btn gda-secondary',text:'Make sketch'})]),
+      $('label',{class:'gda-label',text:'Or turn an image into line art'}),
+      $('div',{class:'gda-row'},[fileInput,$('button',{id:'gda-reset',class:'gda-btn gda-secondary',text:'Reset'})]),
+      $('label',{class:'gda-label',text:'Preview'}), preview,
+      $('div',{class:'gda-row',style:{marginTop:'10px'}},[
+        $('button',{id:'gda-attach',class:'gda-btn gda-secondary',text:'Find drawing board'}),
+        $('button',{id:'gda-draw',class:'gda-btn gda-primary',text:'Draw on board'})
+      ]),
+      $('label',{class:'gda-label',text:'Drawing speed'}),
+      $('input',{id:'gda-speed',class:'gda-range',type:'range',min:'0',max:'3',value:'2'}),
+      canvasList,status,
+      $('div',{id:'gda-note',text:'Esc stops drawing. This is a local sketch tool, not an AI image generator. Gartic may ignore simulated input; always check the preview first.'})
+    ])
+  ]);
+  document.body.append(root);
+
+  let paths = [], imageUrl = null, target = null, running = false, cancelled = false;
+  let selectedIndex = 0;
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const setStatus = text => status.textContent = text;
+  const path = points => { if (points.length > 1) paths.push(points.map(p => [Math.max(0,Math.min(1,p[0])),Math.max(0,Math.min(1,p[1]))])); };
+  const line = (x1,y1,x2,y2) => path([[x1,y1],[x2,y2]]);
+  const poly = pts => path(pts);
+  const circle = (cx,cy,rx,ry=rx,from=0,to=Math.PI*2,n=36) => path(Array.from({length:n+1},(_,i)=>{const a=from+(to-from)*i/n;return[cx+Math.cos(a)*rx,cy+Math.sin(a)*ry]}));
+  const curve = (pts,n=24) => { const out=[]; for(let i=0;i<=n;i++){const t=i/n,u=1-t;out.push([u*u*u*pts[0][0]+3*u*u*t*pts[1][0]+3*u*t*t*pts[2][0]+t*t*t*pts[3][0],u*u*u*pts[0][1]+3*u*u*t*pts[1][1]+3*u*t*t*pts[2][1]+t*t*t*pts[3][1]])} path(out); };
+  const addSun = (x=.78,y=.2,r=.065) => { circle(x,y,r); for(let i=0;i<8;i++){const a=i*Math.PI/4;line(x+Math.cos(a)*r*1.35,y+Math.sin(a)*r*1.35,x+Math.cos(a)*r*1.8,y+Math.sin(a)*r*1.8)} };
+  function makePrompt(text) {
+    paths=[]; const s=text.toLowerCase();
+    const has=(...words)=>words.some(w=>s.includes(w));
+    // A baseline and a few context cues give even short prompts a readable scene.
+    if(has('sun','day','beach','summer','sunny')) addSun();
+    if(has('mountain','hill','camp','landscape','snow')) { poly([[.04,.77],[.25,.42],[.43,.72],[.61,.34],[.94,.77]]); poly([[.18,.53],[.25,.42],[.32,.53],[.26,.5],[.23,.55]]); poly([[.53,.48],[.61,.34],[.7,.49],[.63,.46],[.6,.51]]); line(.04,.78,.94,.78); }
+    if(has('house','home','cottage','castle')) { poly([[.27,.54],[.5,.34],[.73,.54],[.73,.87],[.27,.87],[.27,.54]]); poly([[.22,.55],[.5,.28],[.78,.55]]); poly([[.43,.87],[.43,.68],[.56,.68],[.56,.87]]); line(.32,.61,.4,.61);line(.32,.61,.32,.72);line(.32,.72,.4,.72);line(.4,.72,.4,.61); }
+    if(has('tree','forest','wood')) { line(.49,.83,.49,.55);line(.55,.83,.55,.55);circle(.52,.45,.16,.14);circle(.43,.5,.11,.1);circle(.61,.51,.11,.1);line(.1,.84,.9,.84); }
+    if(has('cat','kitten','tiger','lion','dog','puppy','animal','bear','fox','rabbit','bunny')) {
+      circle(.5,.58,.18,.16); circle(.36,.38,.075,.1);circle(.64,.38,.075,.1);
+      poly([[.3,.43],[.31,.29],[.43,.37]]); poly([[.57,.37],[.69,.29],[.7,.43]]);
+      circle(.44,.55,.012);circle(.56,.55,.012);poly([[.48,.61],[.52,.61],[.5,.635],[.48,.61]]);
+      curve([[.5,.64],[.51,.71],[.61,.7],[.62,.64]],12); curve([[.5,.64],[.49,.71],[.39,.7],[.38,.64]],12);
+      if(has('dog','puppy')) {line(.32,.58,.25,.61);line(.25,.61,.24,.67)}
+      if(has('cat','kitten','tiger','lion')) {line(.33,.58,.24,.55);line(.33,.62,.24,.64);line(.67,.58,.76,.55);line(.67,.62,.76,.64)}
+      if(has('tiger')) {line(.36,.45,.42,.49);line(.62,.45,.57,.49);line(.49,.43,.5,.49)}
+      if(has('rabbit','bunny')) {curve([[.43,.31],[.41,.17],[.47,.15],[.49,.31]],12);curve([[.53,.31],[.54,.15],[.6,.18],[.57,.34]],12)}
+    }
+    if(has('person','man','woman','boy','girl','human','wizard','astronaut')) {circle(.5,.32,.075);line(.5,.4,.5,.68);line(.5,.48,.38,.58);line(.5,.48,.63,.56);line(.5,.68,.4,.84);line(.5,.68,.61,.84); if(has('wizard')) poly([[.41,.28],[.5,.08],[.59,.28],[.41,.28]]); if(has('astronaut')) circle(.5,.32,.12);}
+    if(has('fish','shark','whale','sea','ocean')) {curve([[.22,.55],[.37,.37],[.62,.42],[.76,.55]],20);curve([[.76,.55],[.61,.71],[.36,.69],[.22,.55]],20);poly([[.73,.55],[.91,.39],[.9,.7],[.73,.55]]);circle(.34,.53,.012);line(.48,.46,.53,.54);line(.53,.54,.48,.63);line(.48,.63,.48,.46);}
+    if(has('flower','rose','tulip')) {line(.5,.55,.5,.88);circle(.5,.38,.07);for(let i=0;i<5;i++){const a=i*2*Math.PI/5;circle(.5+Math.cos(a)*.085,.38+Math.sin(a)*.085,.055)} curve([[.5,.7],[.39,.63],[.37,.76],[.5,.77]],12);}
+    if(has('rocket','space','astronaut')) {poly([[.5,.18],[.62,.46],[.6,.7],[.4,.7],[.38,.46],[.5,.18]]);poly([[.4,.57],[.28,.72],[.4,.68]]);poly([[.6,.57],[.72,.72],[.6,.68]]);circle(.5,.43,.045);poly([[.45,.7],[.5,.85],[.55,.7]]);}
+    if(has('car','truck','bus')) {poly([[.2,.62],[.27,.48],[.65,.48],[.77,.62],[.81,.65],[.81,.77],[.19,.77],[.19,.64],[.2,.62]]);line(.34,.49,.39,.61);line(.39,.61,.67,.61);circle(.32,.77,.055);circle(.68,.77,.055);}
+    if(has('boat','ship','sail')) {line(.25,.62,.76,.62);poly([[.25,.64],[.72,.64],[.64,.78],[.37,.78],[.25,.64]]);line(.5,.25,.5,.62);poly([[.48,.28],[.3,.55],[.48,.55]]);poly([[.52,.34],[.69,.55],[.52,.55]]);}
+    if(has('heart','love')) {curve([[.5,.79],[.42,.7],[.17,.5],[.28,.31]],18);curve([[.28,.31],[.38,.19],[.49,.3],[.5,.36]],14);curve([[.5,.36],[.64,.19],[.76,.31],[.72,.48]],14);curve([[.72,.48],[.68,.57],[.56,.71],[.5,.79]],16);}
+    if(has('cloud','rain','storm')) {curve([[.25,.54],[.2,.5],[.22,.4],[.32,.4]],14);curve([[.32,.4],[.33,.25],[.54,.24],[.58,.39]],16);curve([[.58,.39],[.72,.32],[.81,.43],[.76,.54]],14);line(.25,.54,.76,.54);if(has('rain','storm'))for(let x=.34;x<.75;x+=.14){line(x,.6,x-.04,.71)} }
+    if(has('star')) {const pts=[];for(let i=0;i<10;i++){const a=-Math.PI/2+i*Math.PI/5,r=i%2?.06:.16;pts.push([.5+Math.cos(a)*r,.5+Math.sin(a)*r])}poly(pts)}
+    if(has('cup','mug')) {poly([[.35,.4],[.65,.4],[.61,.78],[.39,.78],[.35,.4]]);curve([[.65,.47],[.82,.44],[.83,.67],[.62,.67]],12);line(.4,.83,.65,.83)}
+    if(has('pizza')) {poly([[.25,.73],[.5,.25],[.77,.73],[.25,.73]]);circle(.48,.56,.025);circle(.57,.66,.025);circle(.43,.68,.025);}
+    if(has('umbrella')) {curve([[.2,.53],[.28,.28],[.7,.25],[.8,.53]],20);line(.2,.53,.8,.53);for(let x=.3;x<.8;x+=.16)curve([[x,.53],[x+.05,.64],[x+.1,.53]],8);line(.5,.53,.5,.82);curve([[.5,.82],[.5,.92],[.65,.9],[.65,.82]],12)}
+    if(has('rainbow')) {for(let i=0;i<4;i++)curve([[.2,.74],[.2,.15-i*.025],[.8,.15-i*.025],[.8,.74]],32)}
+    if(has('house','home','cottage','castle','tree','forest','wood','mountain','hill','camp','landscape','snow','beach','summer','sunny')) line(.05,.88,.95,.88);
+    if(!paths.length){
+      // Fallback: a friendly face plus a tiny horizon, for any prompt at all.
+      circle(.5,.48,.22);circle(.43,.44,.018);circle(.57,.44,.018);curve([[.4,.55],[.44,.67],[.56,.67],[.6,.55]],16);line(.12,.84,.88,.84);
+      if(s.trim()) { // add a small visual cue derived from the prompt's length
+        const n=Math.min(8,Math.max(3,[...s].filter(c=>c!==' ').length%9)); for(let i=0;i<n;i++)line(.5,.18,.5+Math.cos(i*2*Math.PI/n)*.11,.18+Math.sin(i*2*Math.PI/n)*.11);
+      }
+    }
+    // Slight style variation without making the sketch hard to trace.
+    if(styleSelect.value==='cute') paths=paths.map(p=>p.map(([x,y])=>[.5+(x-.5)*.96,.5+(y-.5)*.96]));
+    drawPreview(); setStatus(`Sketch ready · ${paths.length} strokes. Edit the prompt or import an image to replace it.`);
+  }
+  function drawPreview(){
+    ctx.clearRect(0,0,preview.width,preview.height);ctx.fillStyle='#fbfbfd';ctx.fillRect(0,0,preview.width,preview.height);
+    ctx.strokeStyle=styleSelect.value==='bold'?'#24283b':'#34394d';ctx.lineWidth=styleSelect.value==='bold'?3:2.2;ctx.lineCap='round';ctx.lineJoin='round';
+    for(const pts of paths){ctx.beginPath();ctx.moveTo(pts[0][0]*preview.width,pts[0][1]*preview.height);for(let i=1;i<pts.length;i++)ctx.lineTo(pts[i][0]*preview.width,pts[i][1]*preview.height);ctx.stroke()}
+  }
+  function processImage(file){
+    if(!file?.type.startsWith('image/')) return setStatus('Please select an image file.');
+    const img=new Image(); imageUrl&&URL.revokeObjectURL(imageUrl);imageUrl=URL.createObjectURL(file);
+    img.onload=()=>{
+      const side=112, tmp=document.createElement('canvas');tmp.width=side;tmp.height=side;const c=tmp.getContext('2d',{willReadFrequently:true});
+      c.fillStyle='#fff';c.fillRect(0,0,side,side);
+      const scale=Math.min((side-8)/img.width,(side-8)/img.height),w=img.width*scale,h=img.height*scale;c.drawImage(img,(side-w)/2,(side-h)/2,w,h);
+      const data=c.getImageData(0,0,side,side).data, gray=new Float32Array(side*side);
+      for(let i=0;i<gray.length;i++)gray[i]=(data[i*4]*.299+data[i*4+1]*.587+data[i*4+2]*.114);
+      const edges=[];for(let y=1;y<side-1;y++)for(let x=1;x<side-1;x++){
+        const i=y*side+x,gx=-gray[i-side-1]+gray[i-side+1]-2*gray[i-1]+2*gray[i+1]-gray[i+side-1]+gray[i+side+1];
+        const gy=-gray[i-side-1]-2*gray[i-side]-gray[i-side+1]+gray[i+side-1]+2*gray[i+side]+gray[i+side+1];
+        if(Math.hypot(gx,gy)>235)edges.push([x,y]);
+      }
+      // Convert contiguous edge pixels into short, efficient horizontal pen strokes.
+      paths=[];const map=new Set(edges.map(([x,y])=>`${x},${y}`));let count=0;
+      for(let y=1;y<side-1&&count<190;y++){let x=1;while(x<side-1&&count<190){if(!map.has(`${x},${y}`)){x++;continue}let end=x;while(end+1<side-1&&map.has(`${end+1},${y}`))end++;if(end-x>=1){path([[.06+(x/side)*.88,.06+(y/side)*.88],[.06+(end/side)*.88,.06+(y/side)*.88]]);count++}x=end+2}}
+      if(!paths.length){setStatus('Could not find clear edges. Try a higher-contrast image.');return}
+      drawPreview();setStatus(`Image converted to ${paths.length} outline strokes. The image stays on your device.`);
+    };
+    img.onerror=()=>setStatus('That image could not be opened. Try PNG or JPEG.');img.src=imageUrl;
+  }
+  function findBoards(){
+    const candidates=[...document.querySelectorAll('canvas')].filter(c=>c!==preview&&c.isConnected&&c.getBoundingClientRect().width>120&&c.getBoundingClientRect().height>90)
+      .sort((a,b)=>b.getBoundingClientRect().width*b.getBoundingClientRect().height-a.getBoundingClientRect().width*a.getBoundingClientRect().height);
+    canvasList.replaceChildren();
+    if(!candidates.length){target=null;setStatus('No visible drawing canvas found. Enter an active drawing round and try again.');return}
+    candidates.forEach((c,i)=>{const r=c.getBoundingClientRect(),b=$('button',{class:'gda-btn gda-secondary',style:{padding:'5px 8px',margin:'5px 5px 0 0',fontSize:'10px'},text:`Board ${i+1} · ${Math.round(r.width)}×${Math.round(r.height)}`});b.addEventListener('click',()=>{target=c;selectedIndex=i;[...canvasList.children].forEach(x=>x.style.outline='');b.style.outline='2px solid #9b87ff';setStatus(`Board ${i+1} selected. Check the preview, then draw.`)});canvasList.append(b)});
+    target=candidates[Math.min(selectedIndex,candidates.length-1)];canvasList.firstChild?.click();
+  }
+  const makePointer=(type,x,y)=>new PointerEvent(type,{bubbles:true,cancelable:true,composed:true,view:window,pointerId:7,pointerType:'mouse',isPrimary:true,clientX:x,clientY:y,button:0,buttons:type==='pointerup'?0:1,pressure:type==='pointerup'?0:.5});
+  async function draw(){
+    if(running){cancelled=true;return} if(!target?.isConnected){findBoards();if(!target)return}
+    if(!paths.length)makePrompt(prompt.value||''); if(!paths.length)return;
+    running=true;cancelled=false;const btn=document.getElementById('gda-draw');btn.textContent='Stop drawing';btn.classList.add('gda-danger');
+    const rect=target.getBoundingClientRect(), delay=[18,8,2,0][+document.getElementById('gda-speed').value];
+    setStatus(`Drawing ${paths.length} strokes… press Esc to stop.`);
+    try{
+      for(let k=0;k<paths.length;k++){
+        if(cancelled||!target.isConnected)break;
+        const pts=paths[k], coords=pts.map(([x,y])=>[rect.left+x*rect.width,rect.top+y*rect.height]);
+        target.dispatchEvent(makePointer('pointerdown',...coords[0]));
+        for(let i=1;i<coords.length;i++){if(cancelled)break;target.dispatchEvent(makePointer('pointermove',...coords[i]));if(delay)await wait(delay)}
+        target.dispatchEvent(makePointer('pointerup',...coords[coords.length-1]));
+        if(delay>0)await wait(Math.max(4,delay));
+      }
+      setStatus(cancelled?'Stopped. You can resume with Draw on board.':'Finished sending strokes. Check the game board to confirm it accepted them.');
+    }catch(e){setStatus(`Drawing stopped: ${e.message}`)}finally{running=false;btn.textContent='Draw on board';btn.classList.remove('gda-danger')}
+  }
+  document.getElementById('gda-make').onclick=()=>makePrompt(prompt.value||'');
+  document.getElementById('gda-attach').onclick=findBoards;
+  document.getElementById('gda-draw').onclick=draw;
+  document.getElementById('gda-reset').onclick=()=>{paths=[];prompt.value='';fileInput.value='';drawPreview();setStatus('Preview cleared.')};
+  fileInput.addEventListener('change',e=>processImage(e.target.files[0]));
+  styleSelect.addEventListener('change',drawPreview);
+  document.getElementById('gda-close').onclick=()=>api.destroy();
+  const onKey=e=>{if(e.key==='Escape'&&running)cancelled=true};window.addEventListener('keydown',onKey);
+  // Drag the floating panel by its header.
+  const head=document.getElementById('gda-head');let drag=null;
+  head.addEventListener('pointerdown',e=>{if(e.target.closest('button'))return;const r=root.getBoundingClientRect();drag=[e.clientX-r.left,e.clientY-r.top];head.setPointerCapture(e.pointerId)});
+  head.addEventListener('pointermove',e=>{if(!drag)return;root.style.left=`${Math.max(0,e.clientX-drag[0])}px`;root.style.top=`${Math.max(0,e.clientY-drag[1])}px`;root.style.right='auto'});
+  head.addEventListener('pointerup',()=>drag=null);
+  const api={destroy(){cancelled=true;window.removeEventListener('keydown',onKey);root.remove();style.remove();if(imageUrl)URL.revokeObjectURL(imageUrl);delete window[KEY]}};
+  window[KEY]=api;
+  makePrompt('');
+})();
