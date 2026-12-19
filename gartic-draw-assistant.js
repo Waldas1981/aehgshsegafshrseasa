@@ -94,7 +94,7 @@
   const gameState = $('div',{id:'gda-game-state',text:'Game understanding: click Find drawing board to inspect the active round.'});
   const root = $('div',{id:'gda-root'},[
     $('div',{id:'gda-head'},[
-      $('div',{},[$('div',{id:'gda-brand',text:'✦ Gartic Draw Assistant'}),$('div',{id:'gda-sub',text:'AI image generation · color drawing'})]),
+      $('div',{},[$('div',{id:'gda-brand',text:'✦ Gartic Draw Assistant'}),$('div',{id:'gda-sub',text:'Smooth color fills · experimental server drawing'})]),
       $('button',{id:'gda-close',title:'Close assistant',text:'×'})
     ]),
     $('div',{id:'gda-body'},[
@@ -261,6 +261,24 @@
     }
     return contours;
   }
+  function mergeSmallColorIslands(ids,side,minPixels=24){
+    const merged=ids.slice(),queue=new Int32Array(ids.length);
+    // Revisit the map after merging: several adjoining specks can otherwise each
+    // be reassigned to different colors and remain as tiny isolated fragments.
+    for(let pass=0;pass<8;pass++){
+      const source=merged.slice(),seen=new Uint8Array(ids.length);let changed=false;
+      for(let start=0;start<source.length;start++){
+        const color=source[start];if(color<0||seen[start])continue;let head=0,tail=0;queue[tail++]=start;seen[start]=1;const component=[];
+        while(head<tail){const cur=queue[head++],x=cur%side,y=(cur/side)|0;component.push(cur);const visit=n=>{if(n>=0&&n<source.length&&!seen[n]&&source[n]===color){seen[n]=1;queue[tail++]=n}};if(x>0)visit(cur-1);if(x+1<side)visit(cur+1);if(y>0)visit(cur-side);if(y+1<side)visit(cur+side)}
+        if(component.length>=minPixels)continue;const neighbors=new Map();
+        for(const cur of component){const x=cur%side,y=(cur/side)|0;for(const n of [x?cur-1:-1,x+1<side?cur+1:-1,y?cur-side:-1,y+1<side?cur+side:-1])if(n>=0&&source[n]>=0&&source[n]!==color)neighbors.set(source[n],(neighbors.get(source[n])||0)+1)}
+        let replacement=color,count=0;for(const [candidate,total] of neighbors)if(total>count){replacement=candidate;count=total}
+        if(count&&replacement!==color){for(const cur of component)merged[cur]=replacement;changed=true}
+      }
+      if(!changed)break;
+    }
+    return merged;
+  }
   function splitFillTree(rects,parent,color,imagePoint,maxRects=1600){
     const n=rects.length;if(!n)return[];const children=Array.from({length:n},()=>[]);
     for(let i=0;i<n;i++)if(parent[i]>=0&&parent[i]<i)children[parent[i]].push(i);
@@ -283,7 +301,7 @@
         const visit=n=>{if(n>=0&&n<ids.length&&labels[n]<0&&ids[n]===colorId){labels[n]=label;queue[tail++]=n}};
         if(x>0)visit(cur-1);if(x+1<side)visit(cur+1);if(y>0)visit(cur-side);if(y+1<side)visit(cur+side);
       }
-      if(pixels.length<8)continue;pixels.sort((a,b)=>a-b);
+      pixels.sort((a,b)=>a-b);
       const rects=[],rows=new Map();let i=0,activeSpans=new Map();
       while(i<pixels.length){const y=(pixels[i]/side)|0,row=[];let spans=[];
         while(i<pixels.length&&(pixels[i]/side|0)===y){const x0=pixels[i]%side;let x1=x0+1;i++;while(i<pixels.length&&(pixels[i]/side|0)===y&&pixels[i]%side===x1){x1++;i++}spans.push({x:x0,w:x1-x0})}
@@ -312,23 +330,23 @@
     const img=new Image();img.crossOrigin='anonymous';
     img.onload=()=>{
       try{
-        paths=[];outlinePaths=[];fillSeeds=[];fillTrees=[];imageAspect=img.width/img.height;const side=512,tmp=document.createElement('canvas');tmp.width=side;tmp.height=side;const c=tmp.getContext('2d',{willReadFrequently:true});
+        paths=[];outlinePaths=[];fillSeeds=[];fillTrees=[];imageAspect=img.width/img.height;const side=384,tmp=document.createElement('canvas');tmp.width=side;tmp.height=side;const c=tmp.getContext('2d',{willReadFrequently:true});
         c.fillStyle='#fff';c.fillRect(0,0,side,side);
-        const scale=Math.min((side-3)/img.width,(side-3)/img.height),w=img.width*scale,h=img.height*scale,offsetX=(side-w)/2,offsetY=(side-h)/2,imagePoint=(x,y)=>[Math.max(0,Math.min(1,(x-offsetX)/w)),Math.max(0,Math.min(1,(y-offsetY)/h))];c.drawImage(img,offsetX,offsetY,w,h);
+        const scale=Math.min((side-3)/img.width,(side-3)/img.height),w=img.width*scale,h=img.height*scale,offsetX=(side-w)/2,offsetY=(side-h)/2,imagePoint=(x,y)=>[Math.max(0,Math.min(1,(x-offsetX)/w)),Math.max(0,Math.min(1,(y-offsetY)/h))];c.filter='blur(1px)';c.drawImage(img,offsetX,offsetY,w,h);c.filter='none';
         const data=c.getImageData(0,0,side,side).data;
         if(document.getElementById('gda-image-mode').value==='outline'){
           const gray=new Float32Array(side*side);for(let i=0;i<gray.length;i++)gray[i]=data[i*4]*.299+data[i*4+1]*.587+data[i*4+2]*.114;
           const edgeIds=new Int16Array(side*side).fill(-1);for(let y=1;y<side-1;y++)for(let x=1;x<side-1;x++){const i=y*side+x,gx=-gray[i-side-1]+gray[i-side+1]-2*gray[i-1]+2*gray[i+1]-gray[i+side-1]+gray[i+side+1],gy=-gray[i-side-1]-2*gray[i-side]-gray[i-side+1]+gray[i+side-1]+2*gray[i+side]+gray[i+side+1];if(Math.hypot(gx,gy)>220)edgeIds[i]=0}
           paths=[];outlinePaths=[];fillSeeds=[];outlinePaths=traceColorContours(edgeIds,side,0).map(contour=>{const p=contour.map(([x,y])=>imagePoint(x,y));p.color='#17131f';p.image=true;return p});
         }else{
-          // Higher-resolution median-cut palette; near-white background is omitted and its regions become smooth, simplified vector contours.
-          const pixels=[];for(let y=0;y<side;y++)for(let x=0;x<side;x++){const i=(y*side+x)*4,r=data[i],g=data[i+1],b=data[i+2],a=data[i+3];if(a>24&&!(r>239&&g>239&&b>239))pixels.push({x,y,r,g,b})}
+          // Quantize the fitted artwork area (including deliberate white) so the server fill covers the complete image instead of leaving accidental blank regions.
+          const pixels=[];for(let y=0;y<side;y++)for(let x=0;x<side;x++){const i=(y*side+x)*4,r=data[i],g=data[i+1],b=data[i+2],a=data[i+3],inside=x+.5>=offsetX&&x+.5<offsetX+w&&y+.5>=offsetY&&y+.5<offsetY+h;if(inside&&a>24)pixels.push({x,y,r,g,b})}
           if(!pixels.length)throw new Error('No colored pixels found. Try a less-white image.');
           const range=box=>{const lo=[255,255,255],hi=[0,0,0];for(const p of box){if(p.r<lo[0])lo[0]=p.r;if(p.g<lo[1])lo[1]=p.g;if(p.b<lo[2])lo[2]=p.b;if(p.r>hi[0])hi[0]=p.r;if(p.g>hi[1])hi[1]=p.g;if(p.b>hi[2])hi[2]=p.b}return hi.map((v,i)=>v-lo[i])};
-          const boxes=[pixels];while(boxes.length<24){let bi=-1,score=0,channel=0;for(let i=0;i<boxes.length;i++){if(boxes[i].length<2)continue;const ranges=range(boxes[i]),ch=ranges.indexOf(Math.max(...ranges)),v=ranges[ch]*Math.sqrt(boxes[i].length);if(v>score){score=v;bi=i;channel=ch}}if(bi<0)break;const key=['r','g','b'][channel],box=boxes.splice(bi,1)[0].sort((a,b)=>a[key]-b[key]),mid=Math.floor(box.length/2);boxes.push(box.slice(0,mid),box.slice(mid))}
+          const boxes=[pixels];while(boxes.length<16){let bi=-1,score=0,channel=0;for(let i=0;i<boxes.length;i++){if(boxes[i].length<2)continue;const ranges=range(boxes[i]),ch=ranges.indexOf(Math.max(...ranges)),v=ranges[ch]*Math.sqrt(boxes[i].length);if(v>score){score=v;bi=i;channel=ch}}if(bi<0)break;const key=['r','g','b'][channel],box=boxes.splice(bi,1)[0].sort((a,b)=>a[key]-b[key]),mid=Math.floor(box.length/2);boxes.push(box.slice(0,mid),box.slice(mid))}
           const palette=boxes.map(box=>({r:Math.round(box.reduce((n,p)=>n+p.r,0)/box.length),g:Math.round(box.reduce((n,p)=>n+p.g,0)/box.length),b:Math.round(box.reduce((n,p)=>n+p.b,0)/box.length)}));
           const nearest=p=>{let best=0,dist=Infinity;for(let i=0;i<palette.length;i++){const q=palette[i],d=(p.r-q.r)**2+(p.g-q.g)**2+(p.b-q.b)**2;if(d<dist){dist=d;best=i}}return best};
-          const ids=new Int16Array(side*side).fill(-1);for(const p of pixels)ids[p.y*side+p.x]=nearest(p);
+          const quantized=new Int16Array(side*side).fill(-1);for(const p of pixels)quantized[p.y*side+p.x]=nearest(p);const ids=mergeSmallColorIslands(quantized,side,24);
           const swatches=palette.map(q=>`#${[q.r,q.g,q.b].map(v=>v.toString(16).padStart(2,'0')).join('')}`);
           paths=[];outlinePaths=[];fillSeeds=[];fillTrees=buildSocketFillTrees(ids,side,swatches,imagePoint);
           const silhouette=new Int16Array(ids.length).fill(-1);for(let i=0;i<ids.length;i++)if(ids[i]>=0)silhouette[i]=0;
@@ -554,19 +572,25 @@
   }
   async function drawViaGameSocket(){
     if(socketBridge.socket?.readyState!==1||!socketBridge.prefix||!Number.isFinite(socketBridge.turnId))throw new Error('Socket not captured yet. Make one normal brush stroke on the Gartic canvas after loading the assistant, then click Inspect game state.');
-    const queue=paths.map(points=>({points,color:points.color||'#17131f',thickness:2})).concat(outlinePaths.map(points=>({points,color:'#17131f',thickness:4})));
+    const measure=points=>{let length=0;for(let i=1;i<points.length;i++)length+=Math.hypot(points[i][0]-points[i-1][0],points[i][1]-points[i-1][1]);return length};
+    let coloredPaths=paths.map(points=>({points,color:points.color||'#17131f',thickness:2}));
+    // The raster fills carry fine color detail; only reinforce the most important boundaries.
+    if(fillTrees.length&&coloredPaths.length>72)coloredPaths=coloredPaths.sort((a,b)=>measure(b.points)-measure(a.points)).slice(0,72);
+    const queue=coloredPaths.concat(outlinePaths.map(points=>({points,color:'#17131f',thickness:4})));
     if(!queue.length&&!fillTrees.length)throw new Error('There are no planned strokes or color fills to send.');
-    const speed=+document.getElementById('gda-speed').value,packetDelay=[70,35,15,8][speed]||15,total=fillTrees.length+queue.length;let fillsSent=0,strokesSent=0;
+    const speed=+document.getElementById('gda-speed').value,packetDelay=[254,180,127,60][speed]||127,total=fillTrees.length+queue.length;let fillsSent=0,strokesSent=0;
     for(let i=0;i<fillTrees.length;i++){
       if(cancelled||!target?.isConnected)break;
-      sendGameSocketFillBatch(fillTrees[i]);fillsSent++;await wait(packetDelay);
-      if(i%12===0)setStatus(`Fast color underpainting… ${fillsSent}/${fillTrees.length} fill packets. Press Esc to stop.`);
+      sendGameSocketFillBatch(fillTrees[i]);fillsSent++;
+      if(fillsSent===fillTrees.length||fillsSent%12===0)setStatus(`Sending color fills: ${fillsSent}/${fillTrees.length} batches. The game does not acknowledge these packets; press Esc to stop.`);
+      await wait(packetDelay);
     }
     for(let i=0;i<queue.length;i++){
       if(cancelled||!target?.isConnected)break;
       const item=queue[i],points=socketCanvasPoints(item.points);if(points.length<2)continue;
-      await sendGameSocketStroke(points,item.color,packetDelay,item.thickness);strokesSent++;await wait(packetDelay);
-      if(i%12===0)setStatus(`Finishing smooth contours… ${strokesSent}/${queue.length} strokes. Press Esc to stop.`);
+      await sendGameSocketStroke(points,item.color,packetDelay,item.thickness);strokesSent++;
+      if(strokesSent===queue.length||strokesSent%12===0)setStatus(`Sending contour strokes: ${strokesSent}/${queue.length}. The game does not acknowledge these packets; press Esc to stop.`);
+      await wait(packetDelay);
     }
     return{fillsSent,strokesSent,total};
   }
