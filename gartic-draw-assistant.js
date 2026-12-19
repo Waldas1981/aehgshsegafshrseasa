@@ -102,7 +102,7 @@
       $('label',{class:'gda-label',text:'AI image model · art direction'}),
       $('div',{class:'gda-row'},[
         $('select',{id:'gda-model'},[$('option',{value:'flux',text:'Flux · balanced'}),$('option',{value:'zimage',text:'Z-Image · stylized'}),$('option',{value:'klein',text:'Klein · fast'}),$('option',{value:'gptimage',text:'GPT Image · prompt detail'})]),
-        $('select',{id:'gda-art-direction'},[$('option',{value:'organic',text:'Human-drawn illustration'}),$('option',{value:'storybook',text:'Storybook ink + wash'}),$('option',{value:'manga',text:'Manga / anime ink'}),$('option',{value:'watercolor',text:'Watercolor painting'}),$('option',{value:'realistic',text:'Realistic concept art'}),$('option',{value:'comic',text:'Graphic novel'})])
+        $('select',{id:'gda-art-direction'},[$('option',{value:'realistic',text:'Realistic concept art'}),$('option',{value:'organic',text:'Human-drawn illustration'}),$('option',{value:'storybook',text:'Storybook ink + wash'}),$('option',{value:'manga',text:'Manga / anime ink'}),$('option',{value:'watercolor',text:'Watercolor painting'}),$('option',{value:'comic',text:'Graphic novel'})])
       ]),
       $('div',{class:'gda-row',style:{marginTop:'8px'}},[styleSelect,$('button',{id:'gda-make',class:'gda-btn gda-secondary',text:'Make sketch'})]),
       $('div',{class:'gda-row',style:{marginTop:'8px'}},[$('button',{id:'gda-ai',class:'gda-btn gda-secondary',style:{flex:'1'},text:'✦ Generate vector with built-in AI'})]),
@@ -111,7 +111,7 @@
       $('div',{class:'gda-row',style:{marginTop:'8px'}},[$('button',{id:'gda-online',class:'gda-btn gda-secondary',style:{flex:'1'},text:'🎨 Generate from typed prompt'})]),
       $('label',{class:'gda-label',text:'Import image · smooth color/vector mode'}),
       $('div',{class:'gda-row'},[fileInput,$('button',{id:'gda-reset',class:'gda-btn gda-secondary',text:'Reset'})]),
-      $('select',{id:'gda-image-mode',style:{width:'100%',marginTop:'8px',background:'#0c0f1d',border:'1px solid #333954',borderRadius:'9px',padding:'8px'}},[$('option',{value:'color',text:'Smooth color illustration (fill tool)'}),$('option',{value:'outline',text:'Smooth monochrome outline'})]),
+      $('select',{id:'gda-image-mode',style:{width:'100%',marginTop:'8px',background:'#0c0f1d',border:'1px solid #333954',borderRadius:'9px',padding:'8px'}},[$('option',{value:'color',text:'High-detail smooth color contours'}),$('option',{value:'outline',text:'Smooth monochrome contours'})]),
       $('label',{class:'gda-label',text:'Preview'}), preview,
       $('div',{class:'gda-row',style:{marginTop:'10px'}},[
         $('button',{id:'gda-attach',class:'gda-btn gda-secondary',text:'Find drawing board'}),
@@ -195,8 +195,29 @@
     ctx.lineCap='round';ctx.lineJoin='round';
     const previewRect={left:0,top:0,width:preview.width,height:preview.height};for(const pts of [...paths,...outlinePaths]){const coords=mappedPath(pts,previewRect);ctx.strokeStyle=pts.color|| (styleSelect.value==='bold'?'#24283b':'#34394d');ctx.lineWidth=pts.color?Math.max(2.5,preview.height*.5/64):(styleSelect.value==='bold'?3:2.2);ctx.beginPath();ctx.moveTo(coords[0][0],coords[0][1]);for(let i=1;i<coords.length;i++)ctx.lineTo(coords[i][0],coords[i][1]);ctx.stroke()}
   }
+  function simplifyOpenPath(points,tolerance){
+    if(points.length<=2)return points.slice();
+    const keep=new Uint8Array(points.length);keep[0]=keep[points.length-1]=1;const stack=[[0,points.length-1]],tol2=tolerance*tolerance;
+    while(stack.length){const [first,last]=stack.pop(),a=points[first],b=points[last],dx=b[0]-a[0],dy=b[1]-a[1],den=dx*dx+dy*dy;let best=tol2,index=-1;
+      for(let i=first+1;i<last;i++){const p=points[i],t=den?Math.max(0,Math.min(1,((p[0]-a[0])*dx+(p[1]-a[1])*dy)/den)):0,qx=a[0]+t*dx,qy=a[1]+t*dy,d=(p[0]-qx)**2+(p[1]-qy)**2;if(d>best){best=d;index=i}}
+      if(index>=0){keep[index]=1;stack.push([first,index],[index,last])}
+    }
+    return points.filter((_,i)=>keep[i]);
+  }
+  function simplifyStroke(points,maxPoints=360){
+    if(points.length<=maxPoints)return points;
+    const closed=points.length>4&&Math.hypot(points[0][0]-points.at(-1)[0],points[0][1]-points.at(-1)[1])<1e-6,ring=closed?points.slice(0,-1):points;
+    let tolerance=.00035,result=points;
+    for(let tries=0;tries<12&&result.length>maxPoints;tries++,tolerance*=1.55){
+      if(!closed)result=simplifyOpenPath(points,tolerance);
+      else{let pivot=1,best=-1;for(let i=1;i<ring.length;i++){const d=(ring[i][0]-ring[0][0])**2+(ring[i][1]-ring[0][1])**2;if(d>best){best=d;pivot=i}}
+        const a=simplifyOpenPath(ring.slice(0,pivot+1),tolerance),b=simplifyOpenPath(ring.slice(pivot).concat([ring[0]]),tolerance);result=a.concat(b.slice(1))}
+    }
+    if(result.length>maxPoints){const sampled=[];for(let i=0;i<maxPoints;i++)sampled.push(result[Math.round(i*(result.length-1)/(maxPoints-1))]);result=sampled}
+    if(points.color)result.color=points.color;if(points.image)result.image=true;return result;
+  }
   function humanStrokeOrder(input){
-    const groups=new Map();for(const original of input){if(original.length<2)continue;let p=original;if(p.length>84){const copy=[];for(let i=0;i<83;i++)copy.push(p[Math.round(i*(p.length-1)/83)]);copy.push(p[p.length-1]);if(p.color)copy.color=p.color;if(p.image)copy.image=true;p=copy}const key=p.color||'#252536';if(!groups.has(key))groups.set(key,[]);groups.get(key).push(p)}
+    const groups=new Map();for(const original of input){if(original.length<2)continue;const p=simplifyStroke(original);const key=p.color||'#252536';if(!groups.has(key))groups.set(key,[]);groups.get(key).push(p)}
     const length=p=>{let n=0;for(let i=1;i<p.length;i++)n+=Math.hypot(p[i][0]-p[i-1][0],p[i][1]-p[i-1][1]);return n};
     const pending=[...groups.entries()].map(([color,strokes])=>({color,strokes,total:strokes.reduce((n,p)=>n+length(p),0)})).sort((a,b)=>b.total-a.total),ordered=[];
     while(pending.length){const group=pending.shift();let last=null;while(group.strokes.length){let pick=0,reverse=false;
@@ -231,8 +252,10 @@
         const next=choices[0];used[next]=1;previous=current;current=edges[next][1];pts.push(current);
       }
       if(pts.length<5||pts[pts.length-1][0]!==first[0]||pts[pts.length-1][1]!==first[1])continue;
-      // One Chaikin pass rounds the grid corners into smooth, editable pen paths.
-      const ring=pts.slice(0,-1),smooth=[];for(let i=0;i<ring.length;i++){const a=ring[i],b=ring[(i+1)%ring.length];smooth.push([a[0]*.75+b[0]*.25,a[1]*.75+b[1]*.25],[a[0]*.25+b[0]*.75,a[1]*.25+b[1]*.75])}smooth.push(smooth[0]);contours.push(smooth);
+      const ring=pts.slice(0,-1);let area=0;for(let i=0;i<ring.length;i++){const a=ring[i],b=ring[(i+1)%ring.length];area+=a[0]*b[1]-b[0]*a[1]}if(Math.abs(area/2)<1.5)continue;
+      // Two Chaikin passes turn raster cell boundaries into flowing, pen-like contours;
+      // RDP simplification later keeps the resulting network packets compact.
+      let smooth=ring;for(let pass=0;pass<2;pass++){const next=[];for(let i=0;i<smooth.length;i++){const a=smooth[i],b=smooth[(i+1)%smooth.length];next.push([a[0]*.75+b[0]*.25,a[1]*.75+b[1]*.25],[a[0]*.25+b[0]*.75,a[1]*.25+b[1]*.75])}smooth=next}smooth.push(smooth[0]);contours.push(smooth);
     }
     return contours;
   }
@@ -246,20 +269,20 @@
     const img=new Image();img.crossOrigin='anonymous';
     img.onload=()=>{
       try{
-        imageAspect=img.width/img.height;const side=64,tmp=document.createElement('canvas');tmp.width=side;tmp.height=side;const c=tmp.getContext('2d',{willReadFrequently:true});
+        imageAspect=img.width/img.height;const side=256,tmp=document.createElement('canvas');tmp.width=side;tmp.height=side;const c=tmp.getContext('2d',{willReadFrequently:true});
         c.fillStyle='#fff';c.fillRect(0,0,side,side);
         const scale=Math.min((side-3)/img.width,(side-3)/img.height),w=img.width*scale,h=img.height*scale,offsetX=(side-w)/2,offsetY=(side-h)/2,imagePoint=(x,y)=>[Math.max(0,Math.min(1,(x-offsetX)/w)),Math.max(0,Math.min(1,(y-offsetY)/h))];c.drawImage(img,offsetX,offsetY,w,h);
         const data=c.getImageData(0,0,side,side).data;
         if(document.getElementById('gda-image-mode').value==='outline'){
           const gray=new Float32Array(side*side);for(let i=0;i<gray.length;i++)gray[i]=data[i*4]*.299+data[i*4+1]*.587+data[i*4+2]*.114;
-          const edgeMap=new Set();for(let y=1;y<side-1;y++)for(let x=1;x<side-1;x++){const i=y*side+x,gx=-gray[i-side-1]+gray[i-side+1]-2*gray[i-1]+2*gray[i+1]-gray[i+side-1]+gray[i+side+1],gy=-gray[i-side-1]-2*gray[i-side]-gray[i-side+1]+gray[i+side-1]+2*gray[i+side]+gray[i+side+1];if(Math.hypot(gx,gy)>210)edgeMap.add(`${x},${y}`)}
-          paths=[];outlinePaths=[];fillSeeds=[];for(let y=1;y<side-1;y++){let x=1;while(x<side-1){if(!edgeMap.has(`${x},${y}`)){x++;continue}let end=x;while(end+1<side-1&&edgeMap.has(`${end+1},${y}`))end++;if(end-x>=1)path([imagePoint(x,y),imagePoint(end,y)]);x=end+2}}
+          const edgeIds=new Int16Array(side*side).fill(-1);for(let y=1;y<side-1;y++)for(let x=1;x<side-1;x++){const i=y*side+x,gx=-gray[i-side-1]+gray[i-side+1]-2*gray[i-1]+2*gray[i+1]-gray[i+side-1]+gray[i+side+1],gy=-gray[i-side-1]-2*gray[i-side]-gray[i-side+1]+gray[i+side-1]+2*gray[i+side]+gray[i+side+1];if(Math.hypot(gx,gy)>220)edgeIds[i]=0}
+          paths=[];outlinePaths=[];fillSeeds=[];outlinePaths=traceColorContours(edgeIds,side,0).map(contour=>{const p=contour.map(([x,y])=>imagePoint(x,y));p.color='#17131f';p.image=true;return p});
         }else{
-          // Median-cut palette, with near-white background omitted, then row-runs become colored pen strokes.
+          // Higher-resolution median-cut palette; near-white background is omitted and its regions become smooth, simplified vector contours.
           const pixels=[];for(let y=0;y<side;y++)for(let x=0;x<side;x++){const i=(y*side+x)*4,r=data[i],g=data[i+1],b=data[i+2],a=data[i+3];if(a>24&&!(r>239&&g>239&&b>239))pixels.push({x,y,r,g,b})}
           if(!pixels.length)throw new Error('No colored pixels found. Try a less-white image.');
-          const range=box=>{const out=[0,1,2].map(k=>{const key=['r','g','b'][k],v=box.map(p=>p[key]);return Math.max(...v)-Math.min(...v)});return out};
-          const boxes=[pixels];while(boxes.length<10){let bi=-1,score=0,channel=0;for(let i=0;i<boxes.length;i++){if(boxes[i].length<2)continue;const ranges=range(boxes[i]),ch=ranges.indexOf(Math.max(...ranges)),v=ranges[ch]*Math.sqrt(boxes[i].length);if(v>score){score=v;bi=i;channel=ch}}if(bi<0)break;const key=['r','g','b'][channel],box=boxes.splice(bi,1)[0].sort((a,b)=>a[key]-b[key]),mid=Math.floor(box.length/2);boxes.push(box.slice(0,mid),box.slice(mid))}
+          const range=box=>{const lo=[255,255,255],hi=[0,0,0];for(const p of box){if(p.r<lo[0])lo[0]=p.r;if(p.g<lo[1])lo[1]=p.g;if(p.b<lo[2])lo[2]=p.b;if(p.r>hi[0])hi[0]=p.r;if(p.g>hi[1])hi[1]=p.g;if(p.b>hi[2])hi[2]=p.b}return hi.map((v,i)=>v-lo[i])};
+          const boxes=[pixels];while(boxes.length<16){let bi=-1,score=0,channel=0;for(let i=0;i<boxes.length;i++){if(boxes[i].length<2)continue;const ranges=range(boxes[i]),ch=ranges.indexOf(Math.max(...ranges)),v=ranges[ch]*Math.sqrt(boxes[i].length);if(v>score){score=v;bi=i;channel=ch}}if(bi<0)break;const key=['r','g','b'][channel],box=boxes.splice(bi,1)[0].sort((a,b)=>a[key]-b[key]),mid=Math.floor(box.length/2);boxes.push(box.slice(0,mid),box.slice(mid))}
           const palette=boxes.map(box=>({r:Math.round(box.reduce((n,p)=>n+p.r,0)/box.length),g:Math.round(box.reduce((n,p)=>n+p.g,0)/box.length),b:Math.round(box.reduce((n,p)=>n+p.b,0)/box.length)}));
           const nearest=p=>{let best=0,dist=Infinity;for(let i=0;i<palette.length;i++){const q=palette[i],d=(p.r-q.r)**2+(p.g-q.g)**2+(p.b-q.b)**2;if(d<dist){dist=d;best=i}}return best};
           const ids=new Int16Array(side*side).fill(-1);for(const p of pixels)ids[p.y*side+p.x]=nearest(p);
@@ -320,7 +343,7 @@
     const idea=prompt.value.trim();if(!idea)return setStatus('Describe the picture you want first.');if(idea.length>1000)return setStatus('Please shorten the prompt to 1,000 characters or fewer.');
     const btn=document.getElementById('gda-online');btn.disabled=true;btn.textContent='Generating image…';setStatus('Sending your prompt to Pollinations.ai. Image generation can take a little while…');
     const stylePrompts={organic:'human-drawn editorial illustration, confident varied ink strokes and natural imperfections',storybook:'storybook ink and watercolor wash, warm paper texture and expressive characters',manga:'hand-inked manga and anime illustration, dynamic line weight and cel shading',watercolor:'layered watercolor painting with visible brushwork and soft pigment edges',realistic:'realistic concept illustration, dimensional lighting, natural proportions and textured details',comic:'graphic novel panel art with bold ink, expressive contours and layered shadow'};
-    const artPrompt=`Create a beautifully detailed illustration that faithfully depicts this exact request: ${idea}. Preserve the requested subject, action, and relationships. Art direction: ${stylePrompts[document.getElementById('gda-art-direction').value]||stylePrompts.organic}. Use intentional composition, foreground/background depth, rich but coherent colors, dimensional light and shadow, small hand-drawn details, and clear shapes that can be traced and filled. Avoid pixel art.`;
+    const artPrompt=`Create a beautifully detailed illustration that faithfully depicts this exact request: ${idea}. Preserve the requested subject, action, and relationships. Art direction: ${stylePrompts[document.getElementById('gda-art-direction').value]||stylePrompts.organic}. Use intentional composition, foreground/background depth, rich but coherent colors, dimensional light and shadow, natural textures, and fine details. Favor smooth tonal transitions and clean curved edges; avoid pixel art, mosaic blocks, low-resolution shading, or chunky geometric simplification unless explicitly requested.`;
     const model=document.getElementById('gda-model').value;
     const url=new URL(`https://image.pollinations.ai/prompt/${encodeURIComponent(artPrompt)}`);url.searchParams.set('width','768');url.searchParams.set('height','768');url.searchParams.set('model',model);url.searchParams.set('nologo','true');url.searchParams.set('seed',String(Math.floor(Math.random()*2147483647)));
     try{let ok=await new Promise(resolve=>processImageUrl(url.href,`AI image · ${model}`,false,resolve));if(!ok&&model!=='flux'){setStatus(`${model} did not respond; trying Flux fallback…`);url.searchParams.set('model','flux');ok=await new Promise(resolve=>processImageUrl(url.href,'AI image · Flux fallback',false,resolve))}if(!ok)setStatus('Image generation failed. Try Flux, shorten the prompt, or wait for the provider limit to clear.')}
@@ -465,9 +488,9 @@
       for(let i=1;i<points.length;i++)ctx.lineTo(points[i].x,points[i].y);ctx.stroke();ctx.restore();return true;
     }catch{return false}
   }
-  async function sendGameSocketStroke(points,color,delay=100){
+  async function sendGameSocketStroke(points,color,delay=100,requestedThickness=3){
     if(points.length<2)return false;
-    const hex=/^#[0-9a-f]{6}$/i.test(color||'')?color:'#17131f',thickness=3,id=socketBridge.nextStrokeId++;
+    const hex=/^#[0-9a-f]{6}$/i.test(color||'')?color:'#17131f',thickness=Math.max(1,Math.min(8,Math.round(requestedThickness))),id=socketBridge.nextStrokeId++;
     const base=points[0],style=[hex,thickness,10];
     sendGameSocketPacket({d:1,v:[1,id,style,base.x,base.y]});await wait(delay);
     const values=[1,id,style,base.x,base.y];for(let i=1;i<points.length;i++){values.push(points[i].x-points[i-1].x,points[i].y-points[i-1].y)}
@@ -475,7 +498,7 @@
   }
   async function drawViaGameSocket(){
     if(socketBridge.socket?.readyState!==1||!socketBridge.prefix||!Number.isFinite(socketBridge.turnId))throw new Error('Socket not captured yet. Make one normal brush stroke on the Gartic canvas after loading this assistant, then click Inspect game state.');
-    const queue=paths.map(points=>({points,color:points.color||'#17131f'})).concat(outlinePaths.map(points=>({points,color:'#17131f'})));
+    const queue=paths.map(points=>({points,color:points.color||'#17131f',thickness:2})).concat(outlinePaths.map(points=>({points,color:'#17131f',thickness:4})));
     if(!queue.length)throw new Error('There are no planned strokes to send.');
     const speed=+document.getElementById('gda-speed').value,packetDelay=[180,140,110,90][speed]||110;
     let sent=0;
@@ -483,7 +506,7 @@
       if(cancelled||!target?.isConnected)break;
       const item=queue[i],points=socketCanvasPoints(item.points);
       if(points.length<2)continue;
-      await sendGameSocketStroke(points,item.color,packetDelay);sent++;
+      await sendGameSocketStroke(points,item.color,packetDelay,item.thickness);sent++;
       if(i<queue.length-1)await wait(packetDelay);
       if(i%10===0)setStatus(`Sending drawing data through Gartic’s current socket… ${sent}/${queue.length} strokes. Press Esc to stop.`);
     }
