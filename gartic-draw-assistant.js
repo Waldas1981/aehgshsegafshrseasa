@@ -140,6 +140,7 @@
       $('input',{id:'gda-speed',class:'gda-range',type:'range',min:'0',max:'3',value:'2'}),
       $('label',{class:'gda-label',text:'Round time left (seconds; auto-detected when visible)'}),
       $('div',{class:'gda-row'},[$('input',{id:'gda-time-left',type:'number',min:'0',max:'900',step:'1',value:'0',title:'Enter remaining round seconds if the timer is not detected',style:{width:'96px',background:'#0c0f1d',border:'1px solid #333954',borderRadius:'9px',padding:'8px'}}),$('button',{id:'gda-detect-time',class:'gda-btn gda-secondary',style:{flex:'1'},text:'Detect timer'})]),
+      $('div',{class:'gda-row',style:{marginTop:'6px'}},[$('button',{id:'gda-fast-10',class:'gda-btn gda-secondary',style:{flex:'1'},text:'Try full-detail draw · 10 sec'})]),
       canvasList,status,
       $('div',{id:'gda-note',text:'Online image generation sends your prompt to Pollinations.ai. The optional experimental socket mode sends drawing packets over Gartic’s current connection; it uses an undocumented protocol and may stop working or conflict with game rules. Use only where everyone permits automation. Otherwise input is simulated and may be rejected. Esc stops drawing.'})
     ])
@@ -730,7 +731,7 @@
     // Pace changes packet spacing only; preserve every planned contour at every speed.
     const queue=coloredPaths.concat(includeContours?outlinePaths.map(points=>({points,color:'#17131f',thickness:4})):[]);
     if(!queue.length&&!fillQueue.length)throw new Error('There are no planned strokes or color fills to send.');
-    const packetDelay=[254,180,127,60][speed]||127,fillDelay=Math.max(135,packetDelay),expectedFillPackets=fillQueue.length+(fillQueue.length?1:0),total=fillQueue.length+queue.length;let fillsSent=0,strokesSent=0;
+    const packetDelay=[254,180,127,0][speed]??127,fillDelay=Math.max(135,packetDelay),expectedFillPackets=fillQueue.length+(fillQueue.length?1:0),total=fillQueue.length+queue.length;let fillsSent=0,strokesSent=0;
     for(let i=0;i<fillQueue.length;i++){
       if(cancelled||!target?.isConnected||shouldStopForRoundTimer())break;
       const attempts=i===0?2:1; // Community implementations report that the first fill can be dropped.
@@ -742,7 +743,7 @@
       const item=queue[i],points=socketCanvasPoints(item.points);if(points.length<2)continue;
       await sendGameSocketStroke(points,item.color,0,item.thickness);strokesSent++;
       if(strokesSent===queue.length||strokesSent%12===0)setStatus(`Sending contour strokes: ${strokesSent}/${queue.length}. The game does not acknowledge these packets; press Esc to stop.`);
-      await wait(packetDelay);
+      if(packetDelay)await wait(packetDelay);else if(strokesSent%64===0)await wait(0);
     }
     return{fillsSent,strokesSent,total};
   }
@@ -764,8 +765,8 @@
   }
   async function drawImageWithNativeBucket(){
     if(!target?.isConnected||!fillSeeds.length)return{attempted:0,unmatched:0};
-    paletteButtons=scanGamePalette();if(!selectGameTool('fill'))return{attempted:0,unmatched:fillSeeds.length,unavailable:true};await wait(40);
-    const rect=target.getBoundingClientRect(),speed=+document.getElementById('gda-speed').value,colorWait=[55,40,25,16][speed]||25,clickWait=[32,18,8,4][speed]||8;let attempted=0,unmatched=0,activeColor=null;
+    const speed=+document.getElementById('gda-speed').value;paletteButtons=scanGamePalette();if(!selectGameTool('fill'))return{attempted:0,unmatched:fillSeeds.length,unavailable:true};if(speed<3)await wait(40);else await wait(0);
+    const rect=target.getBoundingClientRect(),colorWait=[55,40,25,0][speed]??25,clickWait=[32,18,8,0][speed]??8;let attempted=0,unmatched=0,activeColor=null;
     for(const seed of fillSeeds){
       if(cancelled||!target.isConnected||shouldStopForRoundTimer())break;
       if(seed.color&&seed.color!==activeColor){if(selectGameColor(seed.color))await wait(colorWait);else unmatched++;activeColor=seed.color}
@@ -773,7 +774,7 @@
       const box=seed.image?fitImageRect(rect):rect,x=box.left+seed.x*box.width,y=box.top+seed.y*box.height;
       sendInput('pointerdown',x,y);sendInput('pointerup',x,y);sendClick(x,y);attempted++;
       if(attempted%20===0)setStatus(`Trying Gartic's native bucket: ${attempted}/${fillSeeds.length} region clicks; synthetic clicks may be ignored.`);
-      await wait(clickWait);
+      if(clickWait)await wait(clickWait);else if(attempted%64===0)await wait(0);
     }
     return{attempted,unmatched};
   }
@@ -807,7 +808,7 @@
     if(!drawDeadline||Date.now()<drawDeadline-reserveMs)return false;
     timerExpired=true;cancelled=true;return true;
   }
-  async function draw(){
+  async function draw(options={}){
     if(running){cancelled=true;return} if(!target?.isConnected){findBoards();if(!target)return}
     if(!paths.length&&!outlinePaths.length){
       // Never replace a failed image import/generation with the generic smile sketch.
@@ -815,25 +816,25 @@
       makePrompt(prompt.value||'');
     }
     if(!paths.length&&!outlinePaths.length)return;
-    const detectedSeconds=detectRoundTimerSeconds(),manualSeconds=Math.max(0,Number(document.getElementById('gda-time-left').value)||0),timeBudgetSeconds=detectedSeconds??(manualSeconds||null);
+    const detectedSeconds=detectRoundTimerSeconds(),manualSeconds=Math.max(0,Number(document.getElementById('gda-time-left').value)||0),timeBudgetSeconds=Number.isFinite(options.budgetSeconds)?Math.max(0,options.budgetSeconds):detectedSeconds??(manualSeconds||null);
     if(timeBudgetSeconds===0){setStatus('The round timer is already at zero. Load the image before the next drawing turn.');return}
     drawDeadline=timeBudgetSeconds?Date.now()+timeBudgetSeconds*1000:0;timerExpired=false;
     running=true;cancelled=false;const btn=document.getElementById('gda-draw');btn.textContent='Stop drawing';btn.classList.add('gda-danger');
-    const rect=target.getBoundingClientRect(),speedControl=document.getElementById('gda-speed');let paceIndex=Number(speedControl.value)||0;paletteButtons=scanGamePalette();
+    const rect=target.getBoundingClientRect(),speedControl=document.getElementById('gda-speed');let paceIndex=options.fastest?3:Number(speedControl.value)||0;if(options.fastest)speedControl.value='3';paletteButtons=scanGamePalette();
     const inputMode=document.getElementById('gda-input-mode').value,isSocket=['socket','socket-lines','socket-bucket'].includes(inputMode),fillStrategy=document.getElementById('gda-fill-strategy');let plannedFills=fillStrategy.value==='islands'?fillTrees:bridgedFillTrees;
-    let contourCount=paths.length+outlinePaths.length,estimatedSeconds=isSocket?((inputMode==='socket'?plannedFills.length+(plannedFills.length?1:0):0)*Math.max(.135,[.254,.18,.127,.06][paceIndex])+contourCount*[.254,.18,.127,.06][paceIndex]+(inputMode!=='socket-lines'?fillSeeds.length*[.064,.058,.033,.02][paceIndex]:0)+1):((paths.reduce((sum,p)=>sum+p.length,0)+outlinePaths.reduce((sum,p)=>sum+p.length,0))*[18,8,2,0][paceIndex]/1000+(paths.length+outlinePaths.length)*.025+fillSeeds.length*.04+1);
-    let timeNote=timeBudgetSeconds?`Timer: ${timeBudgetSeconds}s; estimated draw ${Math.ceil(estimatedSeconds)}s.`:'Timer not detected; enter seconds above for deadline pacing.';
-    if(timeBudgetSeconds&&estimatedSeconds>Math.max(0,timeBudgetSeconds-1.5)&&paceIndex<3){paceIndex=3;speedControl.value='3';contourCount=paths.length+outlinePaths.length;estimatedSeconds=isSocket?((inputMode==='socket'?plannedFills.length+(plannedFills.length?1:0):0)*Math.max(.135,.06)+contourCount*.06+(inputMode!=='socket-lines'?fillSeeds.length*.02:0)+1):((paths.reduce((sum,p)=>sum+p.length,0)+outlinePaths.reduce((sum,p)=>sum+p.length,0))*.001+(paths.length+outlinePaths.length)*.025+fillSeeds.length*.015+1);timeNote+=` Auto-set pace to 3; revised estimate ${Math.ceil(estimatedSeconds)}s.`}
+    let contourCount=paths.length+outlinePaths.length,estimatedSeconds=isSocket?((inputMode==='socket'?plannedFills.length+(plannedFills.length?1:0):0)*Math.max(.135,[.254,.18,.127,.06][paceIndex])+contourCount*[.254,.18,.127,.001][paceIndex]+(inputMode!=='socket-lines'?fillSeeds.length*[.064,.058,.033,.02][paceIndex]:0)+1):((paths.reduce((sum,p)=>sum+p.length,0)+outlinePaths.reduce((sum,p)=>sum+p.length,0))*[18,8,2,0][paceIndex]/1000+(paths.length+outlinePaths.length)*.025+fillSeeds.length*.04+1);
+    let timeNote=options.fastest?`10-second target; estimated full-detail draw ${Math.ceil(estimatedSeconds)}s.`:timeBudgetSeconds?`Timer: ${timeBudgetSeconds}s; estimated draw ${Math.ceil(estimatedSeconds)}s.`:'Timer not detected; enter seconds above for deadline pacing.';
+    if(timeBudgetSeconds&&estimatedSeconds>Math.max(0,timeBudgetSeconds-1.5)&&paceIndex<3){paceIndex=3;speedControl.value='3';contourCount=paths.length+outlinePaths.length;estimatedSeconds=isSocket?((inputMode==='socket'?plannedFills.length+(plannedFills.length?1:0):0)*Math.max(.135,.06)+contourCount*.001+(inputMode!=='socket-lines'?fillSeeds.length*.02:0)+1):((paths.reduce((sum,p)=>sum+p.length,0)+outlinePaths.reduce((sum,p)=>sum+p.length,0))*.001+(paths.length+outlinePaths.length)*.025+fillSeeds.length*.015+1);timeNote+=` Auto-set pace to 3; revised estimate ${Math.ceil(estimatedSeconds)}s.`}
     if(timeBudgetSeconds&&isSocket&&inputMode==='socket'&&estimatedSeconds>Math.max(0,timeBudgetSeconds-1.5)&&fillStrategy.value==='islands'){fillStrategy.value='bridged';plannedFills=bridgedFillTrees;timeNote+=' Switched to connected fill batches to reduce packet count.'}
     if(timeBudgetSeconds&&estimatedSeconds>timeBudgetSeconds)timeNote+=' The estimate still exceeds the timer; drawing may stop partway through.';
-    const delay=[18,8,2,0][paceIndex];
+    const delay=[18,8,2,0][paceIndex],colorChangeWait=[100,70,40,0][paceIndex];
     setStatus(`${isSocket?(inputMode==='socket'?`Preparing all ${paths.length+outlinePaths.length} contour strokes and ${fillSeeds.length} native Fill regions (Tool 8 packet fallback).`:inputMode==='socket-bucket'?`Preparing ${paths.length+outlinePaths.length} server contour strokes and ${fillSeeds.length} native bucket-region clicks.`:`Preparing ${paths.length+outlinePaths.length} server contour strokes only; fill packets are disabled.`):`Drawing ${paths.length} planned strokes with Pencil + Fill where regions are available.`} ${timeNote} Press Esc to stop.`);
     try{
       if(isSocket){
         const result=await drawViaGameSocket(false,true),usesFill=inputMode!=='socket-lines';
         const bucketResult=usesFill&&!cancelled&&!shouldStopForRoundTimer()?await drawImageWithNativeBucket():{attempted:0,unmatched:0};
         const fallbackFills=inputMode==='socket'&&bucketResult.unavailable&&!cancelled&&!shouldStopForRoundTimer()?await drawViaGameSocket(true,false):{fillsSent:0};let localTap=false;
-        if(!cancelled&&!shouldStopForRoundTimer()&&document.getElementById('gda-done-nudge').checked)localTap=await registerLocalFinishTap();
+        if(!options.fastest&&!cancelled&&!shouldStopForRoundTimer()&&document.getElementById('gda-done-nudge').checked)localTap=await registerLocalFinishTap();
         const fillStatus=!usesFill?'Fill is disabled in contour-only mode.':bucketResult.unavailable?`Native Fill could not be selected; ${fallbackFills.fillsSent?`sent ${fallbackFills.fillsSent} fallback Tool 8 fill packets.`:'no fallback fill packets were sent in this mode.'}`:`Native Fill was selected; ${bucketResult.attempted} region clicks attempted${bucketResult.unmatched?` (${bucketResult.unmatched} unmatched)`:''}.`;
         setStatus(timerExpired?`Time budget reached after ${result.strokesSent} contour strokes and ${bucketResult.attempted} native Fill clicks; drawing may be incomplete.`:cancelled?`Stopped after ${result.strokesSent} contour strokes and ${bucketResult.attempted} native Fill clicks.`:`Sent ${result.strokesSent} contour strokes. ${fillStatus} ${localTap?'Tried a tiny synthetic tap in the last drawing color to register local drawing for Done.':'No local finish tap was sent.'} Socket packets are not server acknowledgements; synthetic clicks may be ignored.`);
         return;
@@ -842,7 +843,7 @@
       let activeColor=null;
       for(let k=0;k<paths.length;k++){
         if(cancelled||!target.isConnected||shouldStopForRoundTimer())break;
-        const pts=paths[k];if(pts.color&&pts.color!==activeColor){const found=selectGameColor(pts.color);activeColor=pts.color;if(found)await wait(55+Math.random()*70);else missedColors.add(pts.color)}
+        const pts=paths[k];if(pts.color&&pts.color!==activeColor){const found=selectGameColor(pts.color);activeColor=pts.color;if(found&&colorChangeWait)await wait(colorChangeWait);else if(!found)missedColors.add(pts.color)}
         const coords=mappedPath(pts,rect);
         if(inputMode!=='touch')sendHover(...coords[0]);
         sendInput('pointerdown',...coords[0]);
@@ -853,9 +854,9 @@
       let filled=0,fillToolSelected=false;
       if(!cancelled&&fillSeeds.length&&!shouldStopForRoundTimer()){
         fillToolSelected=selectGameTool('fill');
-        if(fillToolSelected){await wait(35);for(const seed of fillSeeds){if(cancelled||shouldStopForRoundTimer())break;if(seed.color&&seed.color!==activeColor){if(selectGameColor(seed.color))await wait(55+Math.random()*70);else missedColors.add(seed.color);activeColor=seed.color}if(!selectGameTool('fill')){fillToolSelected=false;break}const seedRect=seed.image?fitImageRect(rect):rect,x=seedRect.left+seed.x*seedRect.width,y=seedRect.top+seed.y*seedRect.height;sendInput('pointerdown',x,y);sendInput('pointerup',x,y);sendClick(x,y);filled++;await wait(12)}}
+        if(fillToolSelected){if(colorChangeWait)await wait(35);for(const seed of fillSeeds){if(cancelled||shouldStopForRoundTimer())break;if(seed.color&&seed.color!==activeColor){const found=selectGameColor(seed.color);if(found&&colorChangeWait)await wait(colorChangeWait);else if(!found)missedColors.add(seed.color);activeColor=seed.color}if(!selectGameTool('fill')){fillToolSelected=false;break}const seedRect=seed.image?fitImageRect(rect):rect,x=seedRect.left+seed.x*seedRect.width,y=seedRect.top+seed.y*seedRect.height;sendInput('pointerdown',x,y);sendInput('pointerup',x,y);sendClick(x,y);filled++;if(delay)await wait(12);else if(filled%64===0)await wait(0)}}
       }
-      if(!cancelled&&outlinePaths.length){selectGameTool('pencil');selectGameTool('brush-size-2');if(selectGameColor('#17131f'))await wait(35);for(const pts of outlinePaths){if(cancelled||shouldStopForRoundTimer())break;const coords=mappedPath(pts,rect);sendInput('pointerdown',...coords[0]);for(let i=1;i<coords.length;i++){if(cancelled||shouldStopForRoundTimer())break;sendInput('pointermove',...coords[i]);if(delay)await wait(delay);else if(i%24===0)await wait(0)}sendInput('pointerup',...coords[coords.length-1])}}
+      if(!cancelled&&outlinePaths.length){selectGameTool('pencil');selectGameTool('brush-size-2');if(selectGameColor('#17131f')&&colorChangeWait)await wait(35);for(const pts of outlinePaths){if(cancelled||shouldStopForRoundTimer())break;const coords=mappedPath(pts,rect);sendInput('pointerdown',...coords[0]);for(let i=1;i<coords.length;i++){if(cancelled||shouldStopForRoundTimer())break;sendInput('pointermove',...coords[i]);if(delay)await wait(delay);else if(i%24===0)await wait(0)}sendInput('pointerup',...coords[coords.length-1])}}
       setStatus(timerExpired?`Time budget reached. ${filled} Fill clicks and some of the ${paths.length+outlinePaths.length} planned strokes may be incomplete; try a faster pace or a simpler image next round.`:cancelled?'Stopped. You can resume with Draw on board.':missedColors.size?`Sent ${paths.length+outlinePaths.length} vector strokes${filled?` and ${filled} bucket fills`:''}; ${missedColors.size} color(s) did not match visible swatches. Confirm the board or choose colors manually.`:fillSeeds.length&&!fillToolSelected?`Sent ${paths.length+outlinePaths.length} smooth color contours; Gartic's Fill tool could not be selected reliably, so ${filled} Fill clicks completed and the remaining regions were skipped. Select Fill manually or try another input mode.`:`Sent ${paths.length+outlinePaths.length} smooth strokes${filled?` and ${filled} fills`:''}. Check the board; if blank, try another input mode.`);
     }catch(e){setStatus(`Drawing stopped: ${e.message}`)}finally{running=false;btn.textContent='Draw on board';btn.classList.remove('gda-danger')}
   }
@@ -911,6 +912,7 @@
   document.getElementById('gda-ai').onclick=generateWithBuiltInAI;
   document.getElementById('gda-attach').onclick=findBoards;
   document.getElementById('gda-draw').onclick=draw;
+  document.getElementById('gda-fast-10').onclick=()=>draw({budgetSeconds:10,fastest:true});
   document.getElementById('gda-test').onclick=testStroke;
   document.getElementById('gda-detect-time').onclick=()=>{const seconds=detectRoundTimerSeconds();if(seconds===null){setStatus('Could not identify a visible timer. Enter the remaining seconds manually; detection depends on Gartic timer markup.');return}document.getElementById('gda-time-left').value=String(seconds);setStatus(`Detected approximately ${seconds} seconds remaining. Verify it, then start drawing.`)};
   document.getElementById('gda-sample').onclick=drawProvidedSample;
