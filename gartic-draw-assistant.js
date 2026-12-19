@@ -109,6 +109,7 @@
       $('div',{class:'gda-row',style:{marginTop:'8px'}},[$('button',{id:'gda-read-prompt',class:'gda-btn gda-secondary',style:{flex:'1'},text:'Read prompt from Gartic'})]),
       $('div',{class:'gda-row',style:{marginTop:'8px'}},[$('button',{id:'gda-read-generate',class:'gda-btn gda-primary',style:{flex:'1'},text:'Read prompt + generate image'})]),
       $('div',{class:'gda-row',style:{marginTop:'8px'}},[$('button',{id:'gda-online',class:'gda-btn gda-secondary',style:{flex:'1'},text:'🎨 Generate / regenerate image'})]),
+      $('div',{class:'gda-row',style:{marginTop:'7px'}},[$('button',{id:'gda-online-draw',class:'gda-btn gda-primary',style:{flex:'1'},text:'Generate + draw on board'})]),
       $('label',{class:'gda-label',text:'Import image · smooth color/vector mode'}),
       $('div',{class:'gda-row'},[fileInput,$('button',{id:'gda-reset',class:'gda-btn gda-secondary',text:'Reset'})]),
       $('select',{id:'gda-image-mode',style:{width:'100%',marginTop:'8px',background:'#0c0f1d',border:'1px solid #333954',borderRadius:'9px',padding:'8px'}},[$('option',{value:'color',text:'Detailed color fills + smooth contours'}),$('option',{value:'outline',text:'Monochrome edge tracing (open edges supported)'})]),
@@ -197,6 +198,32 @@
     // Slight style variation without making the sketch hard to trace.
     if(styleSelect.value==='cute') paths=paths.map(p=>p.map(([x,y])=>[.5+(x-.5)*.96,.5+(y-.5)*.96]));
     drawPreview(); setStatus(`Sketch ready · ${paths.length} strokes. Edit the prompt or import an image to replace it.`);
+  }
+  function offlineIllustrationBlobUrl(text,sketchPaths=paths){
+    const s=String(text||'').toLowerCase(),has=(...terms)=>terms.some(term=>s.includes(term)),fire=has('fire','burn','flame','flamethrower'),flag=has('flag','italy','italian'),night=has('night','space','moon','dark'),palette=['#3457d5','#f2638b','#f5b942','#43b987','#7b61d1','#ec744e'];
+    const pathsSvg=sketchPaths.map((points,i)=>{
+      if(points.length<2)return'';const d=points.map(([x,y],j)=>`${j?'L':'M'}${(110+x*548).toFixed(1)} ${(110+y*548).toFixed(1)}`).join(' '),closed=Math.hypot(points[0][0]-points.at(-1)[0],points[0][1]-points.at(-1)[1])<.025,color=palette[i%palette.length];
+      return`<path d="${d}${closed?' Z':''}" fill="${closed?color:'none'}" fill-opacity=".26" stroke="${color}" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>`;
+    }).join('');
+    const storyScene=fire&&flag?`<g stroke="#28304b" stroke-width="9" stroke-linecap="round" stroke-linejoin="round">
+      <ellipse cx="270" cy="665" rx="135" ry="26" fill="#17233e" opacity=".18" stroke="none"/>
+      <path d="M205 545 L188 650 L253 650 L282 548Z" fill="#303d62"/><path d="M276 547 L304 650 L366 650 L342 532Z" fill="#202c49"/><path d="M187 642 L255 642 L252 674 L175 674Z M300 642 L370 642 L381 674 L310 674Z" fill="#18233b"/>
+      <path d="M200 365 Q246 330 305 366 L355 514 Q313 557 220 536 L176 457Z" fill="#4055a1"/><path d="M211 382 L278 414 L254 516 L195 486Z" fill="#f2a65a" opacity=".92"/>
+      <path d="M310 390 Q361 381 408 410 L462 382 L481 405 L420 464 Q387 475 335 445Z" fill="#f0b978"/><path d="M400 407 L461 375 L479 398 L425 439Z" fill="#273451"/>
+      <path d="M179 391 Q135 400 142 465 L190 490 L220 440Z" fill="#4055a1"/><path d="M160 455 Q175 472 202 462 L220 444" fill="none" stroke="#efbc8d" stroke-width="20"/>
+      <rect x="153" y="353" width="44" height="154" rx="20" fill="#4b5971"/><path d="M160 370 L190 370 M160 389 L190 389" stroke="#93a5be" stroke-width="6"/>
+      <path d="M443 385 L548 344 L562 359 L459 414Z" fill="#4e5a70"/><path d="M459 414 L473 425 L486 402" fill="none" stroke="#1d2940" stroke-width="8"/>
+      <circle cx="272" cy="284" r="78" fill="#f1bd91"/><path d="M199 280 Q192 207 250 196 Q314 184 346 238 L344 274 Q310 242 279 240 Q251 267 199 280Z" fill="#332a35"/><path d="M245 293 L258 293 M291 293 L304 293" stroke="#29263a" stroke-width="8"/><path d="M261 329 Q277 338 293 327" fill="none" stroke="#a94e58" stroke-width="6"/>
+      <path d="M531 203 L594 203 L594 578 L531 578Z" fill="#a56747"/><circle cx="562" cy="190" r="16" fill="#f5d48a"/>
+      <defs><clipPath id="flagcloth"><path d="M265 218 Q349 190 537 222 L537 372 Q410 348 272 381Z"/></clipPath></defs>
+      <g clip-path="url(#flagcloth)"><path d="M250 190 L366 190 L366 395 L250 395Z" fill="#138b53" stroke="none"/><path d="M366 190 L451 190 L451 395 L366 395Z" fill="#fff9e9" stroke="none"/><path d="M451 190 L555 190 L555 395 L451 395Z" fill="#d9424c" stroke="none"/><path d="M267 219 Q380 198 537 222" fill="none" stroke="#ffffff" stroke-width="9" opacity=".45"/><path d="M272 380 Q390 350 537 372" fill="none" stroke="#34324a" stroke-width="7"/></g>
+      <path d="M475 371 Q490 345 503 373 Q517 334 530 367 Q540 337 551 367 L542 398 L493 405Z" fill="#ff7b28" stroke="#e24c32"/><path d="M493 386 Q505 365 513 389 Q524 353 532 386 L525 403 L501 405Z" fill="#ffd25c" stroke="#ff9d36" stroke-width="5"/>
+      <path d="M470 390 Q454 365 468 346 Q450 322 471 300 Q474 280 490 273 Q477 300 491 312 Q504 329 490 345 Q486 365 501 381Z" fill="#ff8a32" stroke="#e85c39"/><path d="M470 381 Q464 363 477 351 Q472 335 485 323 Q483 343 492 350 Q488 365 493 379Z" fill="#ffe06d" stroke="#ffb53d" stroke-width="5"/>
+    </g><path d="M440 398 Q468 383 492 390" fill="none" stroke="#ffca55" stroke-width="18" stroke-linecap="round" opacity=".82"/><path d="M458 390 Q473 377 490 385" fill="none" stroke="#fff1a3" stroke-width="8" stroke-linecap="round"/>`:
+      `<g opacity=".96">${pathsSvg||'<path d="M270 500 C270 335 500 335 500 500 C500 600 270 600 270 500Z" fill="#f39b68" stroke="#273252" stroke-width="12"/><circle cx="350" cy="460" r="12" fill="#273252"/><circle cx="420" cy="460" r="12" fill="#273252"/><path d="M355 510 Q385 545 418 510" fill="none" stroke="#273252" stroke-width="10" stroke-linecap="round"/>'}</g>`;
+    const sky=night?'#171b48':'#b8e8f3',accent=night?'#ffe08a':'#ffd56d';
+    const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="768" height="768" viewBox="0 0 768 768"><defs><linearGradient id="sky" x2="0" y2="1"><stop stop-color="${sky}"/><stop offset="1" stop-color="${night?'#464a8f':'#f8e7c9'}"/></linearGradient><linearGradient id="hill" x2="0" y2="1"><stop stop-color="#65c59a"/><stop offset="1" stop-color="#25846f"/></linearGradient><radialGradient id="glow"><stop stop-color="#fff0aa" stop-opacity=".92"/><stop offset="1" stop-color="#ffc54e" stop-opacity="0"/></radialGradient></defs><rect width="768" height="768" fill="url(#sky)"/><circle cx="625" cy="142" r="100" fill="url(#glow)"/><circle cx="625" cy="142" r="45" fill="${accent}"/><g fill="#fff" opacity=".72"><path d="M85 205 Q87 171 121 171 Q141 129 178 162 Q222 151 230 193 Q250 210 230 223 L95 223Z"/><path d="M520 278 Q522 251 550 250 Q567 216 597 242 Q632 232 640 267 Q661 283 640 294 L530 294Z"/></g><path d="M0 500 Q130 425 260 491 Q390 422 520 481 Q650 415 768 478 L768 768 L0 768Z" fill="#78c7a1"/><path d="M0 582 Q180 515 360 578 Q550 520 768 570 L768 768 L0 768Z" fill="url(#hill)"/><path d="M0 666 Q210 625 405 662 Q590 625 768 654 L768 768 L0 768Z" fill="#297a68" opacity=".55"/>${fire&&flag?storyScene:`<g transform="translate(0 0)">${pathsSvg}</g>`}<g fill="#fff4d4" opacity=".75"><circle cx="82" cy="320" r="3"/><circle cx="693" cy="356" r="4"/><circle cx="104" cy="432" r="3"/><circle cx="676" cy="482" r="3"/></g></svg>`;
+    return URL.createObjectURL(new Blob([svg],{type:'image/svg+xml'}));
   }
   function drawPreview(){
     ctx.clearRect(0,0,preview.width,preview.height);ctx.fillStyle='#fbfbfd';ctx.fillRect(0,0,preview.width,preview.height);
@@ -503,14 +530,14 @@
     const blob=await response.blob();if(!blob.size)throw new Error('Provider returned an empty image');const objectUrl=URL.createObjectURL(blob);
     return new Promise(resolve=>processImageUrl(objectUrl,label,true,resolve));
   }
-  async function generateOnlineImage(){
+  async function generateOnlineImage({autoDraw=false}={}){
     const idea=prompt.value.trim();if(!idea)return setStatus('Describe the picture you want first.');if(idea.length>1000)return setStatus('Please shorten the prompt to 1,000 characters or fewer.');
-    const btn=document.getElementById('gda-online');if(btn.disabled)return;btn.disabled=true;btn.textContent='Generating image…';const generationId=++activeGenerationToken,generationController=typeof AbortController==='function'?new AbortController():null;activeGenerationController=generationController;
+    const btn=document.getElementById('gda-online'),autoDrawBtn=document.getElementById('gda-online-draw');if(btn.disabled)return;btn.disabled=true;autoDrawBtn.disabled=true;btn.textContent='Generating image…';const generationId=++activeGenerationToken,generationController=typeof AbortController==='function'?new AbortController():null;activeGenerationController=generationController;
     const stylePrompts={organic:'human-drawn editorial illustration, confident varied ink strokes and natural imperfections',storybook:'storybook ink and watercolor wash, warm paper texture and expressive characters',manga:'hand-inked manga and anime illustration, dynamic line weight and cel shading',watercolor:'layered watercolor painting with visible brushwork and soft pigment edges',realistic:'realistic concept illustration, dimensional lighting, natural proportions and textured details',comic:'graphic novel panel art with bold ink, expressive contours and layered shadow'};
     const detail=Number(document.getElementById('gda-detail').value)||24,detailBrief=detail>=32?'extremely intricate, richly layered with many fine material and background details':detail>=24?'highly detailed with clear secondary elements and nuanced light and shadow':'clean, readable illustration with a few crisp details';
     const artPrompt=`Create a polished, richly colored illustration of exactly this subject and action: ${idea}. Keep the main subject large, centered, clearly recognizable, and fully inside the frame. Art direction: ${stylePrompts[document.getElementById('gda-art-direction').value]||stylePrompts.organic}. ${detailBrief}. Use deliberate foreground and background depth, expressive natural shapes, coherent palette, dimensional lighting, fine texture, crisp edges, and no lettering, logos, borders, or signatures. Avoid pixel art or mosaic blocks unless explicitly requested.`;
     const selected=document.getElementById('gda-model').value,models=[...new Set([selected,'flux','zimage','klein'])],seed=Math.floor(Math.random()*2147483647),makeUrl=model=>{const url=new URL(`https://image.pollinations.ai/prompt/${encodeURIComponent(artPrompt)}`);url.searchParams.set('width','768');url.searchParams.set('height','768');url.searchParams.set('model',model);url.searchParams.set('nologo','true');url.searchParams.set('safe','true');url.searchParams.set('seed',String(seed));return url.href};
-    let loaded=false,attempt=0,lastError=null,stopFallback=false;const totalAttempts=models.length+1;
+    let loaded=false,readyToDraw=false,attempt=0,lastError=null,stopFallback=false;const totalAttempts=models.length+1;
     try{
       for(let i=0;i<models.length&&!loaded&&!stopFallback&&generationId===activeGenerationToken;i++){
         const model=models[i],tries=i===0?2:1;
@@ -521,13 +548,17 @@
           if(!loaded&&!stopFallback&&generationId===activeGenerationToken&&retry===0&&tries>1){const waitMs=Math.min(60000,Math.max(1800,(lastError?.retryAfter||0)*1000));setStatus(`${model} failed${lastError?.status?` with HTTP ${lastError.status}`:''}. Retrying the identical prompt and seed in ${Math.ceil(waitMs/1000)} seconds…`);await wait(waitMs)}
         }
       }
+      if(loaded)readyToDraw=true;
       if(!loaded&&generationId===activeGenerationToken){
         const reason=lastError?` Last error: ${lastError.message}.`:'';
-        if(!sourceImage){makePrompt(idea);setStatus(`Online image generation did not complete.${reason} An offline prompt-based vector sketch is ready instead; it is not an AI-generated color image.`)}
-        else setStatus(`Online image generation did not complete.${reason} Your previous image and preview were kept. Try again later or import an image.`);
+        if(!sourceImage){
+          makePrompt(idea);const fallbackUrl=offlineIllustrationBlobUrl(idea,paths),fallbackShown=await new Promise(resolve=>processImageUrl(fallbackUrl,'Offline illustrated fallback',true,resolve));
+          readyToDraw=true;setStatus(fallbackShown?`Online image generation did not complete.${reason} A colorful, prompt-based vector illustration is now visible in Preview; it is a local fallback, not AI-generated.`:`Online image generation did not complete.${reason} A prompt-based line sketch is visible in Preview; it is not an AI-generated color image.`);
+        }else setStatus(`Online image generation did not complete.${reason} Your previous image and preview were kept. Try again later or import an image.`);
       }
+      if(autoDraw&&readyToDraw&&generationId===activeGenerationToken){const mode=document.getElementById('gda-input-mode');if(['socket','socket-lines','socket-bucket'].includes(mode.value)&&!(socketBridge.socket?.readyState===1&&socketBridge.prefix&&Number.isFinite(socketBridge.turnId))){mode.value='both';setStatus('No active Gartic socket was captured. Trying Pointer + Mouse events instead; the browser may still reject synthetic input.');}await draw();}
     }catch(e){if(generationId===activeGenerationToken)setStatus(`Image generation error: ${e.message}. The previous preview was kept.`)}
-    finally{if(activeGenerationController===generationController)activeGenerationController=null;btn.disabled=false;btn.textContent='🎨 Generate / regenerate image'}
+    finally{if(activeGenerationController===generationController)activeGenerationController=null;btn.disabled=false;autoDrawBtn.disabled=false;btn.textContent='🎨 Generate / regenerate image'}
   }
   function canvasEventInfo(canvas){
     const events=new Set();let node=canvas,depth=0;
@@ -854,7 +885,8 @@
   document.getElementById('gda-page-click').onclick=()=>{const el=pageControlNodes[Number(document.getElementById('gda-page-control').value)];if(!el)return setStatus('Choose a visible game button first.');const r=el.getBoundingClientRect(),ok=fireUIActivation(el,r.left+r.width/2,r.top+r.height/2,false);try{el.click()}catch{}setStatus(ok?`Sent a click to ${el.getAttribute('aria-label')||el.title||el.innerText||'selected page button'}.`:'Could not activate that page button.');inspectGame()};
   document.getElementById('gda-reset').onclick=()=>{activeGenerationToken++;activeGenerationController?.abort();activeGenerationController=null;if(activeImageProcess){const request=activeImageProcess;activeImageProcess=null;request.finish(false)}paths=[];outlinePaths=[];fillSeeds=[];fillTrees=[];bridgedFillTrees=[];prompt.value='';fileInput.value='';if(imageUrl?.startsWith('blob:'))URL.revokeObjectURL(imageUrl);imageUrl=null;sourceImage=null;drawPreview();setStatus('Preview cleared.')};
   fileInput.addEventListener('change',e=>processImage(e.target.files[0]));
-  document.getElementById('gda-online').onclick=generateOnlineImage;
+  document.getElementById('gda-online').onclick=()=>generateOnlineImage();
+  document.getElementById('gda-online-draw').onclick=()=>generateOnlineImage({autoDraw:true});
   document.getElementById('gda-read-prompt').onclick=readGamePrompt;
   document.getElementById('gda-read-generate').onclick=readAndGenerate;
   document.getElementById('gda-image-mode').addEventListener('change',()=>{if(sourceImage&&!running)processImageUrl(sourceImage,'Image',sourceImage.startsWith('blob:'))});
