@@ -37,7 +37,7 @@
     .gda-secondary{background:#292e47;color:#e8eaff!important} .gda-danger{background:#542c3b;color:#ffdce4!important}
     #gda-preview{display:block;width:100%;height:158px;background:#f8f8fb;border:1px solid #353a54;border-radius:11px;margin-top:10px;touch-action:none}
     #gda-file{max-width:180px;font-size:11px;color:#afb6d1} .gda-range{width:100%;accent-color:#8f76ff}
-    #gda-status{font-size:11px;color:#b7bfd9;min-height:32px;padding:9px 10px;margin-top:10px;background:#0c0f1d;border-radius:9px}
+    #gda-status{font-size:11px;color:#b7bfd9;min-height:32px;padding:9px 10px;margin-top:10px;background:#0c0f1d;border-radius:9px} #gda-game-state{font-size:10px;color:#a9c8ff;line-height:1.4;padding:8px 10px;margin-top:8px;background:#171d31;border-radius:9px;white-space:pre-wrap}
     #gda-note{font-size:10px;color:#929ab8;margin-top:9px} #gda-list{font-size:11px;color:#aeb6d2;max-height:70px;overflow:auto;margin-top:6px}
     #gda-root input[type=range]{vertical-align:middle} #gda-root input[type=file]::file-selector-button{background:#292e47;border:0;border-radius:7px;padding:6px;color:#fff;margin-right:7px;cursor:pointer}
   `;
@@ -51,6 +51,7 @@
   ]);
   const fileInput = $('input',{id:'gda-file',type:'file',accept:'image/*'});
   const canvasList = $('div',{id:'gda-list'});
+  const gameState = $('div',{id:'gda-game-state',text:'Game understanding: click Find drawing board to inspect the active round.'});
   const root = $('div',{id:'gda-root'},[
     $('div',{id:'gda-head'},[
       $('div',{},[$('div',{id:'gda-brand',text:'✦ Gartic Draw Assistant'}),$('div',{id:'gda-sub',text:'AI image generation · color drawing'})]),
@@ -70,6 +71,8 @@
         $('button',{id:'gda-test',class:'gda-btn gda-secondary',text:'Test stroke'}),
         $('button',{id:'gda-draw',class:'gda-btn gda-primary',text:'Draw on board'})
       ]),
+      $('div',{class:'gda-row',style:{marginTop:'7px'}},[$('button',{id:'gda-inspect',class:'gda-btn gda-secondary',style:{flex:'1'},text:'Inspect game state'})]),
+      gameState,
       $('label',{class:'gda-label',text:'Gartic tool selector'}),
       $('div',{class:'gda-row'},[$('select',{id:'gda-tool-select'},['Pencil','Eraser','Rectangle','Circle','Line','Eyedropper','Fill','Undo','Redo','Brush size 1','Brush size 2','Brush size 3','Brush size 4','Brush size 5','Done'].map(x=>$('option',{value:x.toLowerCase().replaceAll(' ','-'),text:x}))),$('button',{id:'gda-tool-activate',class:'gda-btn gda-secondary',text:'Select tool'})]),
       $('label',{class:'gda-label',text:'Input compatibility'}),
@@ -226,8 +229,8 @@
     const candidates=[...document.querySelectorAll('canvas')].filter(c=>c!==preview&&c.isConnected&&c.getBoundingClientRect().width>120&&c.getBoundingClientRect().height>90).map(canvas=>({canvas,events:canvasEventInfo(canvas),area:canvas.getBoundingClientRect().width*canvas.getBoundingClientRect().height})).sort((a,b)=>(b.events.length-a.events.length)||(b.area-a.area));
     canvasList.replaceChildren();
     if(!candidates.length){target=null;setStatus('No visible drawing canvas found. Enter an active drawing round and try again.');return}
-    candidates.forEach((item,i)=>{const c=item.canvas,r=c.getBoundingClientRect(),hint=item.events.length?` · ${item.events.join('/')}`:'';const b=$('button',{class:'gda-btn gda-secondary',style:{padding:'5px 8px',margin:'5px 5px 0 0',fontSize:'10px'},text:`Board ${i+1} · ${Math.round(r.width)}×${Math.round(r.height)}${hint}`});b.addEventListener('click',()=>{target=c;selectedIndex=i;[...canvasList.children].forEach(x=>x.style.outline='');b.style.outline='2px solid #9b87ff';setStatus(`Board ${i+1} selected. Check the preview, then draw.`)});canvasList.append(b)});
-    target=candidates[Math.min(selectedIndex,candidates.length-1)].canvas;canvasList.firstChild?.click();paletteButtons=scanGamePalette();setStatus(`Board selected · ${describeGameControls()}.`);
+    candidates.forEach((item,i)=>{const c=item.canvas,r=c.getBoundingClientRect(),hint=item.events.length?` · ${item.events.join('/')}`:'';const b=$('button',{class:'gda-btn gda-secondary',style:{padding:'5px 8px',margin:'5px 5px 0 0',fontSize:'10px'},text:`Board ${i+1} · ${Math.round(r.width)}×${Math.round(r.height)}${hint}`});b.addEventListener('click',()=>{target=c;selectedIndex=i;[...canvasList.children].forEach(x=>x.style.outline='');b.style.outline='2px solid #9b87ff';setStatus(`Board ${i+1} selected. Check the preview, then draw.`);inspectGame()});canvasList.append(b)});
+    selectedIndex=Math.min(selectedIndex,candidates.length-1);target=candidates[selectedIndex].canvas;canvasList.children[selectedIndex]?.click();paletteButtons=scanGamePalette();setStatus(`Board selected · ${describeGameControls()}.`);inspectGame();
   }
   function parseRgb(value){const m=String(value).match(/rgba?\(\s*(\d+)\D+(\d+)\D+(\d+)(?:\D+([\d.]+))?/i);if(!m||m[4]!==undefined&&+m[4]===0)return null;return[+m[1],+m[2],+m[3]]}
   function spatialToolPoint(name){
@@ -289,6 +292,26 @@
   function describeGameControls(){
     const names=[['pencil|brush|\bpen\b|draw','pen'],['eraser','eraser'],['fill|bucket|flood','fill'],['undo','undo'],['redo','redo'],['clear|trash','clear']].filter(([re])=>findGameTool(new RegExp(re,'i'))).map(([,name])=>name);
     return `${paletteButtons.length} possible color swatches; mapped the 2×5 Gartic tool grid${names.length?`; labelled controls: ${names.join(', ')}`:''}`;
+  }
+  function toolElementAt(name){const point=spatialToolPoint(name);if(!point)return null;const hit=pageElementAt(...point);if(!hit||root.contains(hit)||target?.contains(hit))return null;const button=hit.closest?.('button,[role="button"]');if(button)return button;let node=hit,best=hit;for(let i=0;node&&i<5;i++,node=node.parentElement){const r=node.getBoundingClientRect();if(r.width>=28&&r.width<=80&&r.height>=28&&r.height<=80)best=node}return best}
+  function activeMarker(el){
+    if(!el)return 0;let score=0;const aria=el.getAttribute?.('aria-pressed')||el.getAttribute?.('aria-selected')||el.getAttribute?.('data-state');if(aria==='true'||aria==='checked'||aria==='active')score+=8;
+    const cls=typeof el.className==='string'?el.className:'';if(/active|selected|checked|pressed/i.test(cls))score+=6;
+    const st=getComputedStyle(el),border=parseFloat(st.borderTopWidth)||0,rgb=parseRgb(st.borderTopColor);if(rgb&&border>=1.5&&Math.min(...rgb)>175)score+=4;
+    const outline=parseRgb(st.outlineColor);if(outline&&parseFloat(st.outlineWidth)>=1.5&&Math.min(...outline)>175)score+=4;
+    return score;
+  }
+  function activeGameTool(){let best='';let score=0;for(const name of ['pencil','eraser','rectangle','circle','line','eyedropper','fill','undo','redo']){const current=activeMarker(toolElementAt(name));if(current>score){score=current;best=name}}return score>=4?best:'not exposed by the page'}
+  function inspectGame(){
+    const text=(document.body.innerText||'').toLowerCase();let phase='game state unclear';
+    if(/create.{0,40}animation.{0,40}drawing|animation.{0,40}first drawing/.test(text))phase='animation drawing round';
+    else if(/write a sentence|write your sentence|type your sentence/.test(text))phase='writing round';
+    else if(/guess what|guess the drawing|what is this/.test(text))phase='guessing round';
+    else if(target?.isConnected)phase='drawing canvas active';
+    const events=target?.isConnected?canvasEventInfo(target):[],rect=target?.isConnected?target.getBoundingClientRect():null;
+    paletteButtons=target?.isConnected?scanGamePalette():[];const labels=describeGameControls(),active=target?.isConnected?activeGameTool():'none';
+    gameState.textContent=`Round: ${phase}\nBoard: ${rect?`${Math.round(rect.width)}×${Math.round(rect.height)} px`:'not selected'} · input handlers: ${events.length?events.join(', '):'not exposed'}\nActive tool: ${active} · ${labels}\nAuto-draw selects Pencil + medium brush; Fill is attempted for image regions.`;
+    return {phase,events,active};
   }
   function selectGameColor(hex){
     if(!paletteButtons.length)paletteButtons=scanGamePalette();
@@ -364,7 +387,8 @@
   document.getElementById('gda-attach').onclick=findBoards;
   document.getElementById('gda-draw').onclick=draw;
   document.getElementById('gda-test').onclick=testStroke;
-  document.getElementById('gda-tool-activate').onclick=()=>{const tool=document.getElementById('gda-tool-select').value;const ok=selectGameTool(tool);setStatus(ok?`Selected Gartic ${tool} tool.`:`Could not locate the ${tool} tool. Click Find drawing board first and ensure the toolbar is visible.`)};
+  document.getElementById('gda-tool-activate').onclick=()=>{const tool=document.getElementById('gda-tool-select').value;const ok=selectGameTool(tool);setStatus(ok?`Selected Gartic ${tool} tool.`:`Could not locate the ${tool} tool. Click Find drawing board first and ensure the toolbar is visible.`);inspectGame()};
+  document.getElementById('gda-inspect').onclick=()=>{inspectGame();setStatus('Game state refreshed from the visible Gartic page.')};
   document.getElementById('gda-reset').onclick=()=>{paths=[];fillSeeds=[];prompt.value='';fileInput.value='';if(imageUrl?.startsWith('blob:'))URL.revokeObjectURL(imageUrl);imageUrl=null;sourceImage=null;drawPreview();setStatus('Preview cleared.')};
   fileInput.addEventListener('change',e=>processImage(e.target.files[0]));
   document.getElementById('gda-online').onclick=generateOnlineImage;
@@ -372,12 +396,13 @@
   styleSelect.addEventListener('change',drawPreview);
   document.getElementById('gda-close').onclick=()=>api.destroy();
   const onKey=e=>{if(e.key==='Escape'&&running)cancelled=true};window.addEventListener('keydown',onKey);
+  let inspectTimer=null;const gameObserver=new MutationObserver(records=>{if(!records.some(r=>!root.contains(r.target)))return;clearTimeout(inspectTimer);inspectTimer=setTimeout(()=>{if(root.isConnected)inspectGame()},700)});gameObserver.observe(document.body,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['class','style','aria-pressed','aria-selected','title']});
   // Drag the floating panel by its header.
   const head=document.getElementById('gda-head');let drag=null;
   head.addEventListener('pointerdown',e=>{if(e.target.closest('button'))return;const r=root.getBoundingClientRect();drag=[e.clientX-r.left,e.clientY-r.top];head.setPointerCapture(e.pointerId)});
   head.addEventListener('pointermove',e=>{if(!drag)return;root.style.left=`${Math.max(0,e.clientX-drag[0])}px`;root.style.top=`${Math.max(0,e.clientY-drag[1])}px`;root.style.right='auto'});
   head.addEventListener('pointerup',()=>drag=null);
-  const api={destroy(){cancelled=true;window.removeEventListener('keydown',onKey);root.remove();style.remove();if(imageUrl?.startsWith('blob:'))URL.revokeObjectURL(imageUrl);delete window[KEY]}};
+  const api={destroy(){cancelled=true;window.removeEventListener('keydown',onKey);gameObserver.disconnect();clearTimeout(inspectTimer);root.remove();style.remove();if(imageUrl?.startsWith('blob:'))URL.revokeObjectURL(imageUrl);delete window[KEY]}};
   window[KEY]=api;
   makePrompt('');
 })();

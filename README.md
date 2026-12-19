@@ -1,6 +1,6 @@
 # Gartic Draw Assistant
 
-A browser-console drawing helper for Gartic Phone. It can generate a full-color image from a prompt, trace smooth vector contours from generated/imported images, find visible game color swatches and labelled tools, and try the game's fill/bucket tool to color closed regions. It also retains a local keyword sketcher and an optional browser-native AI vector mode.
+A browser-console drawing helper for Gartic Phone. It can inspect the current round and board, monitor visible tool-selection changes, map the screenshot's palette/tool layout, generate a full-color image, trace smooth vector contours, and try the game's Fill tool for closed regions. It also retains a local keyword sketcher and optional browser-native AI vector mode.
 
 ## Use it
 
@@ -8,7 +8,7 @@ A browser-console drawing helper for Gartic Phone. It can generate a full-color 
 2. Open DevTools (`F12` or `Ctrl+Shift+I` / `Cmd+Option+I`) and choose **Console**.
 3. Copy the entire current [`gartic-draw-assistant.js`](./gartic-draw-assistant.js) into the console. Running the updated script replaces an already-open assistant.
 4. Enter a prompt and click **Generate full-color image online**, or import a local image. Use the **Smooth color illustration** mode and inspect the preview.
-5. Click **Find drawing board**. The assistant reports detected canvas input handlers and maps the palette/tool grid from the board position. If multiple boards are listed, choose the drawing surface.
+5. Click **Find drawing board**, then **Inspect game state** if you want to refresh the detected round, canvas input handlers, active tool, palette, and toolbar map. If multiple boards are listed, choose the drawing surface.
 6. Click **Test stroke** first. It selects Pencil, black, and a medium brush size, then sends a short line. If you see it, use **Draw on board**; if not, try Pointer-only or Mouse-only and test again.
 7. The **Gartic tool selector** can select Pencil, Eraser, shape tools, Fill, Undo/Redo, brush sizes, or Done. **Draw on board** selects Pencil and medium size automatically and can be run repeatedly. Press **Esc** to stop.
 
