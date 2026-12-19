@@ -130,7 +130,7 @@
       $('label',{class:'gda-label',text:'Visible game/page buttons'}),
       $('div',{class:'gda-row'},[$('select',{id:'gda-page-control'},[$('option',{value:'-1',text:'Inspect game to list buttons'})]),$('button',{id:'gda-page-click',class:'gda-btn gda-secondary',text:'Click button'})]),
       $('label',{class:'gda-label',text:'Input compatibility'}),
-      $('select',{id:'gda-input-mode'},[$('option',{value:'socket',text:'Gartic server draw (experimental)'}),$('option',{value:'both',text:'Pointer + mouse events'}),$('option',{value:'pointer',text:'Pointer events'}),$('option',{value:'mouse',text:'Mouse events'})]),
+      $('select',{id:'gda-input-mode'},[$('option',{value:'socket',text:'Server fills + contours (Tool 8 + Tool 1)'}),$('option',{value:'socket-lines',text:'Server contours only (Tool 1/3)'}),$('option',{value:'both',text:'Pointer + mouse events'}),$('option',{value:'pointer',text:'Pointer events'}),$('option',{value:'mouse',text:'Mouse events'}),$('option',{value:'touch',text:'Touch events (synthetic)'})]),
       $('label',{class:'gda-label',text:'Server fill strategy'}),
       $('select',{id:'gda-fill-strategy'},[$('option',{value:'bridged',text:'Connected fill batches (recommended)'}),$('option',{value:'islands',text:'Separate color islands (fallback)'})]),
       $('label',{class:'gda-label',text:'Drawing speed (fastest may be throttled)'}),
@@ -631,16 +631,16 @@
     const values=[1,id,style,base.x,base.y];for(let i=1;i<points.length;i++){values.push(points[i].x-points[i-1].x,points[i].y-points[i-1].y)}
     sendGameSocketPacket({d:3,v:values});echoSocketStroke(points,hex,thickness);return true;
   }
-  async function drawViaGameSocket(){
+  async function drawViaGameSocket(includeFills=true){
     if(socketBridge.socket?.readyState!==1||!socketBridge.prefix||!Number.isFinite(socketBridge.turnId))throw new Error('Socket not captured yet. Make one normal brush stroke on the Gartic canvas after loading the assistant, then click Inspect game state.');
-    const fillQueue=document.getElementById('gda-fill-strategy').value==='islands'?fillTrees:bridgedFillTrees;
+    const fillQueue=includeFills?(document.getElementById('gda-fill-strategy').value==='islands'?fillTrees:bridgedFillTrees):[];
     const measure=points=>{let length=0;for(let i=1;i<points.length;i++)length+=Math.hypot(points[i][0]-points[i-1][0],points[i][1]-points[i-1][1]);return length};
     let coloredPaths=paths.map(points=>({points,color:points.color||'#17131f',thickness:2}));
     // The raster fills carry fine color detail; only reinforce the most important boundaries.
-    if((fillTrees.length||bridgedFillTrees.length)&&coloredPaths.length>72)coloredPaths=coloredPaths.sort((a,b)=>measure(b.points)-measure(a.points)).slice(0,72);
+    if(fillQueue.length&&coloredPaths.length>72)coloredPaths=coloredPaths.sort((a,b)=>measure(b.points)-measure(a.points)).slice(0,72);
     const queue=coloredPaths.concat(outlinePaths.map(points=>({points,color:'#17131f',thickness:4})));
     if(!queue.length&&!fillQueue.length)throw new Error('There are no planned strokes or color fills to send.');
-    const speed=+document.getElementById('gda-speed').value,packetDelay=[254,180,127,60][speed]||127,fillDelay=Math.max(135,packetDelay),expectedFillPackets=fillQueue.length+(fillQueue.length?1:0);let fillsSent=0,strokesSent=0;
+    const speed=+document.getElementById('gda-speed').value,packetDelay=[254,180,127,60][speed]||127,fillDelay=Math.max(135,packetDelay),expectedFillPackets=fillQueue.length+(fillQueue.length?1:0),total=fillQueue.length+queue.length;let fillsSent=0,strokesSent=0;
     for(let i=0;i<fillQueue.length;i++){
       if(cancelled||!target?.isConnected)break;
       const attempts=i===0?2:1; // Community implementations report that the first fill can be dropped.
@@ -658,6 +658,14 @@
   }
   function sendInput(type,x,y){
     const mode=document.getElementById('gda-input-mode').value,receiver=eventReceiverAt(x,y);
+    if(mode==='touch'){
+      const name={pointerdown:'touchstart',pointermove:'touchmove',pointerup:'touchend'}[type],ending=type==='pointerup';if(!name)return;
+      let touch={identifier:7,target:receiver,clientX:x,clientY:y,pageX:x+scrollX,pageY:y+scrollY,screenX:x,screenY:y};
+      try{if(typeof Touch==='function')touch=new Touch(touch)}catch{}
+      const active=ending?[]:[touch],init={bubbles:true,cancelable:true,composed:true,view:window,touches:active,targetTouches:active,changedTouches:[touch]};
+      try{receiver.dispatchEvent(new TouchEvent(name,init))}catch{const event=new Event(name,{bubbles:true,cancelable:true,composed:true});for(const [key,value]of Object.entries({touches:active,targetTouches:active,changedTouches:[touch]}))try{Object.defineProperty(event,key,{value})}catch{}receiver.dispatchEvent(event)}
+      return;
+    }
     const pointerInit={bubbles:true,cancelable:true,composed:true,view:window,pointerId:7,pointerType:'mouse',isPrimary:true,clientX:x,clientY:y,button:0,buttons:type==='pointerup'?0:1,pressure:type==='pointerup'?0:.5};
     const mouseInit={bubbles:true,cancelable:true,composed:true,view:window,clientX:x,clientY:y,button:0,buttons:type==='pointerup'?0:1};
     if(mode!=='mouse'&&typeof PointerEvent==='function')receiver.dispatchEvent(new PointerEvent(type,pointerInit));
@@ -686,13 +694,13 @@
     if(!paths.length)return;
     running=true;cancelled=false;const btn=document.getElementById('gda-draw');btn.textContent='Stop drawing';btn.classList.add('gda-danger');
     const rect=target.getBoundingClientRect(), delay=[18,8,2,0][+document.getElementById('gda-speed').value];paletteButtons=scanGamePalette();
-    const plannedFills=document.getElementById('gda-fill-strategy').value==='islands'?fillTrees:bridgedFillTrees;
-    setStatus(document.getElementById('gda-input-mode').value==='socket'?`Preparing ${plannedFills.length} ${document.getElementById('gda-fill-strategy').selectedOptions[0].textContent.toLowerCase()} and ${paths.length+outlinePaths.length} contour strokes. Press Esc to stop.`:`Drawing ${paths.length} planned strokes in hand-routed layers… matching game tools and colors. Press Esc to stop.`);
+    const inputMode=document.getElementById('gda-input-mode').value,isSocket=inputMode==='socket'||inputMode==='socket-lines',plannedFills=document.getElementById('gda-fill-strategy').value==='islands'?fillTrees:bridgedFillTrees;
+    setStatus(isSocket?(inputMode==='socket'?`Preparing ${plannedFills.length} ${document.getElementById('gda-fill-strategy').selectedOptions[0].textContent.toLowerCase()} and ${paths.length+outlinePaths.length} contour strokes.`:`Preparing ${paths.length+outlinePaths.length} server contour strokes only; fill packets are disabled for this compatibility test.`)+` Press Esc to stop.`:`Drawing ${paths.length} planned strokes in hand-routed layers… matching game tools and colors. Press Esc to stop.`);
     try{
-      if(document.getElementById('gda-input-mode').value==='socket'){
-        const result=await drawViaGameSocket();let localTap=false;
+      if(isSocket){
+        const result=await drawViaGameSocket(inputMode==='socket');let localTap=false;
         if(!cancelled&&document.getElementById('gda-done-nudge').checked)localTap=await registerLocalFinishTap();
-        setStatus(cancelled?`Stopped after ${result.fillsSent} fill batches and ${result.strokesSent} contour strokes.`:`Submitted ${result.fillsSent} color fills and ${result.strokesSent} contour strokes; local echo is shown. ${localTap?'Tried a tiny, color-matched synthetic tap to register local drawing for Done.':'No local finish tap was sent.'} Synthetic taps may be ignored; socket send is not a server acknowledgement.`);
+        setStatus(cancelled?`Stopped after ${result.fillsSent} fill batches and ${result.strokesSent} contour strokes.`:`Submitted ${result.fillsSent} fill packets and ${result.strokesSent} server contour strokes; local echo is shown. ${localTap?'Tried a tiny, color-matched synthetic tap to register local drawing for Done.':'No local finish tap was sent.'} Synthetic taps may be ignored; socket send is not a server acknowledgement.`);
         return;
       }
       const missedColors=new Set(),fillTool=findGameTool(/fill|bucket|flood/i)||spatialToolPoint('fill');selectGameTool('pencil');selectGameTool('brush-size-3');inspectGame();
@@ -700,8 +708,8 @@
       for(let k=0;k<paths.length;k++){
         if(cancelled||!target.isConnected)break;
         const pts=paths[k];if(pts.color&&pts.color!==activeColor){const found=selectGameColor(pts.color);activeColor=pts.color;if(found)await wait(55+Math.random()*70);else missedColors.add(pts.color)}
-const coords=mappedPath(pts,rect);
-        sendHover(...coords[0]);
+        const coords=mappedPath(pts,rect);
+        if(inputMode!=='touch')sendHover(...coords[0]);
         sendInput('pointerdown',...coords[0]);
         for(let i=1;i<coords.length;i++){if(cancelled)break;sendInput('pointermove',...coords[i]);if(delay)await wait(Math.max(1,Math.round(delay*(.55+Math.random()*.9))))}
         sendInput('pointerup',...coords[coords.length-1]);
@@ -724,19 +732,19 @@ const coords=mappedPath(pts,rect);
     const modeSelect=document.getElementById('gda-input-mode'),mode=modeSelect.value;
     const r=target.getBoundingClientRect(),y=r.top+r.height*.5,x1=r.left+r.width*.46,x2=r.left+r.width*.54;
     try{
-      if(mode==='socket'){
-        setStatus('Sending a small test stroke through the captured Gartic socket…');
+      if(mode==='socket'||mode==='socket-lines'){
+        setStatus(`Sending a small Tool 1/3 test stroke through the captured Gartic socket (${mode==='socket'?'fills + contours mode':'contours-only mode'})…`);
         await sendGameSocketStroke(socketCanvasPoints([[.46,.5],[.5,.5],[.54,.5]]),'#000000',120);
         setStatus('Socket test packets sent and echoed on your local board. Check whether the game broadcasts/saves the stroke; send() is not a server acknowledgement.');
       }else{
         button.textContent='Holding test stroke…';selectGameTool('pencil');selectGameTool('brush-size-3');selectGameColor('#000000');
         setStatus(`Pressing and holding the synthetic mouse button while dragging across the board (${modeSelect.selectedOptions[0].textContent})…`);
-        sendHover(x1,y);sendInput('pointerdown',x1,y);await wait(120);
+        if(mode!=='touch')sendHover(x1,y);sendInput('pointerdown',x1,y);await wait(120);
         for(let i=1;i<=12;i++){sendInput('pointermove',x1+(x2-x1)*i/12,y);await wait(35)}
         await wait(180);sendInput('pointerup',x2,y);
         setStatus(`Released after holding and dragging a test stroke (${modeSelect.selectedOptions[0].textContent}). These are synthetic events, not physical mouse input; Gartic may reject them.`);
       }
-    }catch(e){if(mode!=='socket')sendInput('pointerup',x2,y);setStatus(`Test stroke error: ${e.message}`)}
+    }catch(e){if(!mode.startsWith('socket'))sendInput('pointerup',x2,y);setStatus(`Test stroke error: ${e.message}`)}
     finally{button.disabled=false;button.textContent='Test stroke'}
   }
   async function generateWithBuiltInAI(){
