@@ -783,9 +783,10 @@
     if(!target?.isConnected)return false;
     const rect=target.getBoundingClientRect(),image=fitImageRect(rect),inset=3,candidates=[[rect.left+inset,rect.top+inset],[rect.right-inset,rect.top+inset],[rect.left+inset,rect.bottom-inset],[rect.right-inset,rect.bottom-inset]];
     let point=candidates.find(([x,y])=>x>=rect.left&&x<=rect.right&&y>=rect.top&&y<=rect.bottom&&(x<image.left+1||x>image.left+image.width-1||y<image.top+1||y>image.top+image.height-1))||candidates[2];
-    const [x,y]=point;let sampledColor='';
-    try{const ctx=target.getContext?.('2d'),width=target.width||Math.round(rect.width),height=target.height||Math.round(rect.height);if(ctx){const ix=Math.max(0,Math.min(width-1,Math.round((x-rect.left)*width/rect.width))),iy=Math.max(0,Math.min(height-1,Math.round((y-rect.top)*height/rect.height))),rgba=ctx.getImageData(ix,iy,1,1).data;sampledColor='#'+[rgba[0],rgba[1],rgba[2]].map(v=>v.toString(16).padStart(2,'0')).join('')}}catch{}
-    selectGameTool('pencil');selectGameTool('brush-size-1');if(sampledColor)selectGameColor(sampledColor);
+    const [x,y]=point,tapColor=paths.at(-1)?.color||outlinePaths.at(-1)?.color||fillTrees.at(-1)?.color||'#17131f';
+    // Avoid pixel readback from Gartic's own canvas: its context belongs to the game
+    // and cannot be recreated with willReadFrequently after the game initializes it.
+    selectGameTool('pencil');selectGameTool('brush-size-1');selectGameColor(tapColor);
     sendHover(x,y);sendInput('pointerdown',x,y);await wait(35);sendInput('pointerup',x,y);sendClick(x,y);await wait(50);
     return true;
   }
@@ -807,7 +808,7 @@
         const bucketResult=inputMode==='socket-bucket'&&!cancelled?await drawImageWithNativeBucket():{attempted:0,unmatched:0};let localTap=false;
         if(!cancelled&&document.getElementById('gda-done-nudge').checked)localTap=await registerLocalFinishTap();
         const bucketStatus=inputMode==='socket-bucket'?(bucketResult.unavailable?' Native Fill tool not detected.':` Native bucket clicks attempted: ${bucketResult.attempted}${bucketResult.unmatched?` (${bucketResult.unmatched} color selections missed)`:''}; synthetic clicks may be ignored.`):'';
-        setStatus(cancelled?`Stopped after ${result.fillsSent} fill packets and ${result.strokesSent} contour strokes.`:`Sent ${result.fillsSent} socket fill packets and ${result.strokesSent} contour strokes; local echo is shown.${bucketStatus} ${localTap?'Tried a tiny, color-matched synthetic tap to register local drawing for Done.':'No local finish tap was sent.'} Socket send is not a server acknowledgement.`);
+        setStatus(cancelled?`Stopped after ${result.fillsSent} fill packets and ${result.strokesSent} contour strokes.`:`Sent ${result.fillsSent} socket fill packets and ${result.strokesSent} contour strokes; local echo is shown.${bucketStatus} ${localTap?'Tried a tiny synthetic tap in the last drawing color to register local drawing for Done.':'No local finish tap was sent.'} Socket send is not a server acknowledgement.`);
         return;
       }
       const missedColors=new Set(),fillTool=findGameTool(/fill|bucket|flood/i)||spatialToolPoint('fill');selectGameTool('pencil');selectGameTool('brush-size-3');inspectGame();
