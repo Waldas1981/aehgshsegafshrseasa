@@ -607,6 +607,11 @@
     const labelled=findGameTool(patterns[name]||new RegExp(name,'i'));if(labelled){try{labelled.click();return true}catch{}}
     const point=spatialToolPoint(name);return point?activateAt(...point):false;
   }
+  function selectFillWithShortcut(){
+    let keySent=false;const receiver=target?.isConnected?target:document.activeElement||document;
+    try{const init={key:'f',code:'KeyF',keyCode:70,which:70,bubbles:true,cancelable:true,composed:true,view:window};receiver.dispatchEvent(new KeyboardEvent('keydown',init));receiver.dispatchEvent(new KeyboardEvent('keyup',init));keySent=true}catch{}
+    return selectGameTool('fill')||keySent;
+  }
   function spatialPalette(){
     if(!target?.isConnected)return [];
     const r=target.getBoundingClientRect(),xs=[-.153,-.104,-.056],ys=[.18,.274,.365,.459,.55,.642];
@@ -765,12 +770,12 @@
   }
   async function drawImageWithNativeBucket(){
     if(!target?.isConnected||!fillSeeds.length)return{attempted:0,unmatched:0};
-    const speed=+document.getElementById('gda-speed').value;paletteButtons=scanGamePalette();if(!selectGameTool('fill'))return{attempted:0,unmatched:fillSeeds.length,unavailable:true};if(speed<3)await wait(40);else await wait(0);
+    const speed=+document.getElementById('gda-speed').value;paletteButtons=scanGamePalette();if(!selectFillWithShortcut())return{attempted:0,unmatched:fillSeeds.length,unavailable:true};if(speed<3)await wait(40);else await wait(0);
     const rect=target.getBoundingClientRect(),colorWait=[55,40,25,0][speed]??25,clickWait=[32,18,8,0][speed]??8;let attempted=0,unmatched=0,activeColor=null;
     for(const seed of fillSeeds){
       if(cancelled||!target.isConnected||shouldStopForRoundTimer())break;
       if(seed.color&&seed.color!==activeColor){if(selectGameColor(seed.color))await wait(colorWait);else unmatched++;activeColor=seed.color}
-      if(!selectGameTool('fill'))return{attempted,unmatched:unmatched+fillSeeds.length-attempted,unavailable:true};
+      if(!selectFillWithShortcut())return{attempted,unmatched:unmatched+fillSeeds.length-attempted,unavailable:true};
       const box=seed.image?fitImageRect(rect):rect,x=box.left+seed.x*box.width,y=box.top+seed.y*box.height;
       sendInput('pointerdown',x,y);sendInput('pointerup',x,y);sendClick(x,y);attempted++;
       if(attempted%20===0)setStatus(`Trying Gartic's native bucket: ${attempted}/${fillSeeds.length} region clicks; synthetic clicks may be ignored.`);
@@ -831,6 +836,7 @@
     setStatus(`${isSocket?(inputMode==='socket'?`Preparing ${plannedFills.length} server Fill batches (Tool 8) and all ${paths.length+outlinePaths.length} contour strokes.`:inputMode==='socket-bucket'?`Preparing ${paths.length+outlinePaths.length} server contour strokes and ${fillSeeds.length} native bucket-region clicks.`:`Preparing ${paths.length+outlinePaths.length} server contour strokes only; fill packets are disabled.`):`Drawing ${paths.length} planned strokes with Pencil + Fill where regions are available.`} ${timeNote} Press Esc to stop.`);
     try{
       if(isSocket){
+        if(inputMode==='socket')selectFillWithShortcut();
         const result=await drawViaGameSocket(inputMode==='socket',true),usesNativeFill=inputMode==='socket-bucket';
         const bucketResult=usesNativeFill&&!cancelled&&!shouldStopForRoundTimer()?await drawImageWithNativeBucket():{attempted:0,unmatched:0};let localTap=false;
         if(!options.fastest&&!cancelled&&!shouldStopForRoundTimer()&&document.getElementById('gda-done-nudge').checked)localTap=await registerLocalFinishTap();
@@ -852,8 +858,8 @@
       }
       let filled=0,fillToolSelected=false;
       if(!cancelled&&fillSeeds.length&&!shouldStopForRoundTimer()){
-        fillToolSelected=selectGameTool('fill');
-        if(fillToolSelected){if(colorChangeWait)await wait(35);for(const seed of fillSeeds){if(cancelled||shouldStopForRoundTimer())break;if(seed.color&&seed.color!==activeColor){const found=selectGameColor(seed.color);if(found&&colorChangeWait)await wait(colorChangeWait);else if(!found)missedColors.add(seed.color);activeColor=seed.color}if(!selectGameTool('fill')){fillToolSelected=false;break}const seedRect=seed.image?fitImageRect(rect):rect,x=seedRect.left+seed.x*seedRect.width,y=seedRect.top+seed.y*seedRect.height;sendInput('pointerdown',x,y);sendInput('pointerup',x,y);sendClick(x,y);filled++;if(delay)await wait(12);else if(filled%64===0)await wait(0)}}
+        fillToolSelected=selectFillWithShortcut();
+        if(fillToolSelected){if(colorChangeWait)await wait(35);for(const seed of fillSeeds){if(cancelled||shouldStopForRoundTimer())break;if(seed.color&&seed.color!==activeColor){const found=selectGameColor(seed.color);if(found&&colorChangeWait)await wait(colorChangeWait);else if(!found)missedColors.add(seed.color);activeColor=seed.color}if(!selectFillWithShortcut()){fillToolSelected=false;break}const seedRect=seed.image?fitImageRect(rect):rect,x=seedRect.left+seed.x*seedRect.width,y=seedRect.top+seed.y*seedRect.height;sendInput('pointerdown',x,y);sendInput('pointerup',x,y);sendClick(x,y);filled++;if(delay)await wait(12);else if(filled%64===0)await wait(0)}}
       }
       if(!cancelled&&outlinePaths.length){selectGameTool('pencil');selectGameTool('brush-size-2');if(selectGameColor('#17131f')&&colorChangeWait)await wait(35);for(const pts of outlinePaths){if(cancelled||shouldStopForRoundTimer())break;const coords=mappedPath(pts,rect);sendInput('pointerdown',...coords[0]);for(let i=1;i<coords.length;i++){if(cancelled||shouldStopForRoundTimer())break;sendInput('pointermove',...coords[i]);if(delay)await wait(delay);else if(i%24===0)await wait(0)}sendInput('pointerup',...coords[coords.length-1])}}
       setStatus(timerExpired?`Time budget reached. ${filled} Fill clicks and some of the ${paths.length+outlinePaths.length} planned strokes may be incomplete; try a faster pace or a simpler image next round.`:cancelled?'Stopped. You can resume with Draw on board.':missedColors.size?`Sent ${paths.length+outlinePaths.length} vector strokes${filled?` and ${filled} bucket fills`:''}; ${missedColors.size} color(s) did not match visible swatches. Confirm the board or choose colors manually.`:fillSeeds.length&&!fillToolSelected?`Sent ${paths.length+outlinePaths.length} smooth color contours; Gartic's Fill tool could not be selected reliably, so ${filled} Fill clicks completed and the remaining regions were skipped. Select Fill manually or try another input mode.`:`Sent ${paths.length+outlinePaths.length} smooth strokes${filled?` and ${filled} fills`:''}. Check the board; if blank, try another input mode.`);
