@@ -118,6 +118,10 @@
         $('button',{id:'gda-test',class:'gda-btn gda-secondary',text:'Test stroke'}),
         $('button',{id:'gda-draw',class:'gda-btn gda-primary',text:'Draw on board'})
       ]),
+      $('label',{style:{display:'flex',gap:'8px',alignItems:'center',marginTop:'8px',fontSize:'11px',color:'#c6cbe0'}},[
+        $('input',{id:'gda-done-nudge',type:'checkbox',checked:'checked'}),
+        $('span',{text:'Tiny local tap after server draw to enable Done'})
+      ]),
       $('div',{class:'gda-row',style:{marginTop:'8px'}},[$('button',{id:'gda-sample',class:'gda-btn gda-secondary',style:{flex:'1'},text:'Load & draw Naruto reference'})]),
       $('div',{class:'gda-row',style:{marginTop:'7px'}},[$('button',{id:'gda-inspect',class:'gda-btn gda-secondary',style:{flex:'1'},text:'Inspect game state'})]),
       gameState,
@@ -662,6 +666,16 @@
   }
   function sendHover(x,y){const receiver=eventReceiverAt(x,y),init={bubbles:true,cancelable:true,composed:true,view:window,pointerId:7,pointerType:'mouse',isPrimary:true,clientX:x,clientY:y,button:0,buttons:0};if(typeof PointerEvent==='function')receiver.dispatchEvent(new PointerEvent('pointerover',init));receiver.dispatchEvent(new MouseEvent('mouseover',init));if(typeof PointerEvent==='function')receiver.dispatchEvent(new PointerEvent('pointermove',init));receiver.dispatchEvent(new MouseEvent('mousemove',init))}
   function sendClick(x,y){const receiver=eventReceiverAt(x,y);receiver.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,composed:true,view:window,clientX:x,clientY:y,button:0,buttons:0}))}
+  async function registerLocalFinishTap(){
+    if(!target?.isConnected)return false;
+    const rect=target.getBoundingClientRect(),image=fitImageRect(rect),inset=3,candidates=[[rect.left+inset,rect.top+inset],[rect.right-inset,rect.top+inset],[rect.left+inset,rect.bottom-inset],[rect.right-inset,rect.bottom-inset]];
+    let point=candidates.find(([x,y])=>x>=rect.left&&x<=rect.right&&y>=rect.top&&y<=rect.bottom&&(x<image.left+1||x>image.left+image.width-1||y<image.top+1||y>image.top+image.height-1))||candidates[2];
+    const [x,y]=point;let sampledColor='';
+    try{const ctx=target.getContext?.('2d'),width=target.width||Math.round(rect.width),height=target.height||Math.round(rect.height);if(ctx){const ix=Math.max(0,Math.min(width-1,Math.round((x-rect.left)*width/rect.width))),iy=Math.max(0,Math.min(height-1,Math.round((y-rect.top)*height/rect.height))),rgba=ctx.getImageData(ix,iy,1,1).data;sampledColor='#'+[rgba[0],rgba[1],rgba[2]].map(v=>v.toString(16).padStart(2,'0')).join('')}}catch{}
+    selectGameTool('pencil');selectGameTool('brush-size-1');if(sampledColor)selectGameColor(sampledColor);
+    sendHover(x,y);sendInput('pointerdown',x,y);await wait(35);sendInput('pointerup',x,y);sendClick(x,y);await wait(50);
+    return true;
+  }
   async function draw(){
     if(running){cancelled=true;return} if(!target?.isConnected){findBoards();if(!target)return}
     if(!paths.length){
@@ -676,8 +690,9 @@
     setStatus(document.getElementById('gda-input-mode').value==='socket'?`Preparing ${plannedFills.length} ${document.getElementById('gda-fill-strategy').selectedOptions[0].textContent.toLowerCase()} and ${paths.length+outlinePaths.length} contour strokes. Press Esc to stop.`:`Drawing ${paths.length} planned strokes in hand-routed layers… matching game tools and colors. Press Esc to stop.`);
     try{
       if(document.getElementById('gda-input-mode').value==='socket'){
-        const result=await drawViaGameSocket();
-        setStatus(cancelled?`Stopped after ${result.fillsSent} fill batches and ${result.strokesSent} contour strokes.`:`Submitted ${result.fillsSent} fast color fills and ${result.strokesSent} smooth contour strokes; local echo is shown. Check whether Gartic broadcasts/saves them; socket send alone is not a server acknowledgement.`);
+        const result=await drawViaGameSocket();let localTap=false;
+        if(!cancelled&&document.getElementById('gda-done-nudge').checked)localTap=await registerLocalFinishTap();
+        setStatus(cancelled?`Stopped after ${result.fillsSent} fill batches and ${result.strokesSent} contour strokes.`:`Submitted ${result.fillsSent} color fills and ${result.strokesSent} contour strokes; local echo is shown. ${localTap?'Tried a tiny, color-matched synthetic tap to register local drawing for Done.':'No local finish tap was sent.'} Synthetic taps may be ignored; socket send is not a server acknowledgement.`);
         return;
       }
       const missedColors=new Set(),fillTool=findGameTool(/fill|bucket|flood/i)||spatialToolPoint('fill');selectGameTool('pencil');selectGameTool('brush-size-3');inspectGame();
