@@ -9,7 +9,7 @@ A browser-console drawing helper for Gartic Phone. It can inspect the current ro
 3. Copy the entire current [`gartic-draw-assistant.js`](./gartic-draw-assistant.js) into the console. Running the updated script replaces an already-open assistant.
 4. Click **Read prompt from Gartic** to extract visible game text (or use **Read prompt + generate image**), then inspect/edit the prompt. If the game paints text only as an image and browser OCR is unavailable, type it manually. Or import a local image. Review the preview.
 5. Click **Find drawing board**, then **Inspect game state** if you want to refresh the detected round, canvas input handlers, active tool, palette, and toolbar map. If multiple boards are listed, choose the drawing surface.
-6. Click **Test stroke** first. It selects Pencil, black, and a medium brush size, then sends a short line. If you see it, use **Draw on board**; if not, try Pointer-only or Mouse-only and test again.
+6. Click **Test stroke** first to check input. To try the supplied anime reference, click **Load & draw the provided test image**; it uses an embedded reduced copy, traces it into color regions, and starts drawing. Or choose **Draw on board** after generating/importing another image.
 7. The **Gartic tool selector** can select Pencil, Eraser, shape tools, Fill, Undo/Redo, brush sizes, or Done. **Visible game/page buttons** lists accessible buttons so you can explicitly activate one. **Draw on board** selects Pencil and medium size automatically and can be run repeatedly. Press **Esc** to stop.
 
 ## Limits
