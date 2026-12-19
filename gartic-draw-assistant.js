@@ -61,7 +61,9 @@
       $('label',{class:'gda-label',text:'Drawing prompt'}), prompt,
       $('div',{class:'gda-row',style:{marginTop:'8px'}},[styleSelect,$('button',{id:'gda-make',class:'gda-btn gda-secondary',text:'Make sketch'})]),
       $('div',{class:'gda-row',style:{marginTop:'8px'}},[$('button',{id:'gda-ai',class:'gda-btn gda-secondary',style:{flex:'1'},text:'✦ Generate vector with built-in AI'})]),
-      $('div',{class:'gda-row',style:{marginTop:'8px'}},[$('button',{id:'gda-online',class:'gda-btn gda-primary',style:{flex:'1'},text:'🎨 Generate full-color image online'})]),
+      $('div',{class:'gda-row',style:{marginTop:'8px'}},[$('button',{id:'gda-read-prompt',class:'gda-btn gda-secondary',style:{flex:'1'},text:'Read prompt from Gartic'})]),
+      $('div',{class:'gda-row',style:{marginTop:'8px'}},[$('button',{id:'gda-read-generate',class:'gda-btn gda-primary',style:{flex:'1'},text:'Read prompt + generate image'})]),
+      $('div',{class:'gda-row',style:{marginTop:'8px'}},[$('button',{id:'gda-online',class:'gda-btn gda-secondary',style:{flex:'1'},text:'🎨 Generate from typed prompt'})]),
       $('label',{class:'gda-label',text:'Import image · smooth color/vector mode'}),
       $('div',{class:'gda-row'},[fileInput,$('button',{id:'gda-reset',class:'gda-btn gda-secondary',text:'Reset'})]),
       $('select',{id:'gda-image-mode',style:{width:'100%',marginTop:'8px',background:'#0c0f1d',border:'1px solid #333954',borderRadius:'9px',padding:'8px'}},[$('option',{value:'color',text:'Smooth color illustration (fill tool)'}),$('option',{value:'outline',text:'Smooth monochrome outline'})]),
@@ -213,10 +215,44 @@
     };
     img.onerror=()=>{setStatus('Could not load the image. Online provider may block this browser or have a temporary error.');done(false)};img.src=src;
   }
+  function cleanPromptCandidate(value){
+    const text=String(value||'').replace(/\s+/g,' ').trim();if(text.length<3||text.length>180)return '';
+    if(/^(create the animation'?s first drawing|done!?|undo|redo|pencil|eraser|rectangle|circle|line|fill|guess|gartic|00:\d{2})$/i.test(text))return '';
+    if(/^(write a sentence|draw the following|create the first drawing)$/i.test(text))return '';
+    return text;
+  }
+  async function readPromptFromGame(){
+    const selectors='[class*="prompt" i],[id*="prompt" i],[data-testid*="prompt" i],[aria-label*="prompt" i],[class*="word" i],[data-testid*="word" i],h1,h2,h3,p,[aria-live],label,span,div';
+    const candidates=[];for(const el of document.querySelectorAll(selectors)){
+      if(root.contains(el))continue;const r=el.getBoundingClientRect();if(r.width<1||r.height<1||getComputedStyle(el).visibility==='hidden')continue;
+      const meaningful=/prompt|word|clue|task/i.test(`${el.className||''} ${el.id||''} ${el.getAttribute('data-testid')||''} ${el.getAttribute('aria-label')||''}`);
+      if(el.children.length&&!meaningful)continue;const text=cleanPromptCandidate(el.innerText||el.textContent);if(!text)continue;
+      let score=meaningful?12:0;if(el.matches('h1,h2,h3,[aria-live]'))score+=3;if(text.length>=5&&text.length<=90)score+=2;if(r.top<innerHeight*.45)score+=1;candidates.push({text,score,top:r.top});
+    }
+    candidates.sort((a,b)=>b.score-a.score||a.top-b.top);
+    const best=candidates[0];if(best&&best.score>=3)return best.text;
+    // Some game prompts are painted into a canvas; use browser OCR only if it exists.
+    if(typeof TextDetector==='function'&&typeof createImageBitmap==='function'){
+      try{const detector=new TextDetector();const canvases=[...document.querySelectorAll('canvas')].filter(c=>!root.contains(c)&&c.width>200&&c.height>80).sort((a,b)=>b.width*b.height-a.width*a.height).slice(0,3);
+        for(const canvas of canvases){const bitmap=await createImageBitmap(canvas);const results=await detector.detect(bitmap);bitmap.close?.();const text=cleanPromptCandidate(results.map(r=>r.rawValue).join(' '));if(text&&!/create the animation'?s first drawing/i.test(text))return text}
+      }catch{}
+    }
+    return '';
+  }
+  async function readGamePrompt(){
+    const button=document.getElementById('gda-read-prompt');button.disabled=true;
+    try{const found=await readPromptFromGame();if(!found){setStatus('Could not find a readable Gartic prompt. This screen may only show the drawing instruction; enter the prompt yourself or try Inspect game state.');return ''}prompt.value=found;setStatus(`Read prompt from game: “${found}”. Review it, then generate.`);return found}
+    finally{button.disabled=false}
+  }
+  async function readAndGenerate(){
+    const button=document.getElementById('gda-read-generate');button.disabled=true;button.textContent='Reading game prompt…';
+    try{const found=await readPromptFromGame();if(!found){setStatus('No readable prompt found in the current game screen. Use Read prompt from Gartic or type it manually.');return}prompt.value=found;await generateOnlineImage()}
+    finally{button.disabled=false;button.textContent='Read prompt + generate image'}
+  }
   async function generateOnlineImage(){
     const idea=prompt.value.trim();if(!idea)return setStatus('Describe the picture you want first.');
     const btn=document.getElementById('gda-online');btn.disabled=true;btn.textContent='Generating image…';setStatus('Sending your prompt to Pollinations.ai. Image generation can take a little while…');
-    const artPrompt=`Create a beautifully detailed, human-crafted digital illustration of: ${idea}. Rich natural colors, dimensional light and shadow, expressive organic outlines, layered foreground and background, clear separated shapes, realistic proportions and small hand-drawn details. Keep the subject centered on a simple light background; no lettering, text, or watermark. Use closed regions that can be cleanly colored and filled; avoid pixel art.`;
+    const artPrompt=`Create a beautifully detailed, human-crafted digital illustration that faithfully depicts this exact request: ${idea}. Preserve the requested subject, action, and relationships. Use rich colors, dimensional lighting and shadow, expressive organic outlines, layered foreground and background, realistic proportions, and small hand-drawn details. Make clear color regions that can be cleanly traced and filled; avoid pixel art.`;
     const url=new URL(`https://image.pollinations.ai/prompt/${encodeURIComponent(artPrompt)}`);url.searchParams.set('width','768');url.searchParams.set('height','768');url.searchParams.set('model','flux');url.searchParams.set('nologo','true');url.searchParams.set('seed',String(Math.floor(Math.random()*2147483647)));
     await new Promise(resolve=>processImageUrl(url.href,'AI image',false,resolve));btn.disabled=false;btn.textContent='🎨 Generate full-color image online';
   }
@@ -407,6 +443,8 @@
   document.getElementById('gda-reset').onclick=()=>{paths=[];outlinePaths=[];fillSeeds=[];prompt.value='';fileInput.value='';if(imageUrl?.startsWith('blob:'))URL.revokeObjectURL(imageUrl);imageUrl=null;sourceImage=null;drawPreview();setStatus('Preview cleared.')};
   fileInput.addEventListener('change',e=>processImage(e.target.files[0]));
   document.getElementById('gda-online').onclick=generateOnlineImage;
+  document.getElementById('gda-read-prompt').onclick=readGamePrompt;
+  document.getElementById('gda-read-generate').onclick=readAndGenerate;
   document.getElementById('gda-image-mode').addEventListener('change',()=>{if(sourceImage)processImageUrl(sourceImage,'Image',sourceImage.startsWith('blob:'))});
   styleSelect.addEventListener('change',drawPreview);
   document.getElementById('gda-close').onclick=()=>api.destroy();
