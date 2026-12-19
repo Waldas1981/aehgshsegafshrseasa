@@ -1,6 +1,6 @@
 # Gartic Draw Assistant
 
-A browser-console drawing helper for Gartic Phone. It can inspect the current round and board, monitor visible tool-selection changes, map the screenshot's palette/tool layout, generate a full-color image, trace smooth vector contours, and try the game's Fill tool for closed regions. It also retains a local keyword sketcher and optional browser-native AI vector mode.
+A browser-console drawing helper for Gartic Phone. It can inspect the current round and board, read visible game prompts, offer several remote image-model and art-direction choices, map the screenshot's palette/tool layout, and draw images in contour/fill/ink stages with a proximity-based stroke route. It also retains a local keyword sketcher and optional browser-native AI vector mode.
 
 ## Use it
 
@@ -15,7 +15,8 @@ A browser-console drawing helper for Gartic Phone. It can inspect the current ro
 ## Limits
 
 - Image generation forwards the detected/typed prompt to Pollinations.ai with a visual style brief. Do not include private information. Local image files are processed in the browser and are not uploaded by this script. The third-party service applies its own content rules; this tool does not bypass them and cannot force a rejected prompt to generate.
-- Images are turned into a drawing sequence: color-region contours, attempted bucket fills, then a dark silhouette outline. The online image prompt asks for a detailed, organic illustration rather than pixel art.
+- Choose a remote image model (Flux, Z-Image, Klein, or GPT Image) and an art direction. Availability varies; a failed non-default model falls back to Flux. These are provider models, not models bundled in the pasted script.
+- Image paths are ordered by color layer and nearby endpoints rather than simple top-to-bottom scan order. The drawing sequence is color-region contours, attempted bucket fills, then a dark silhouette outline, with small timing variation. This is a vectorized approximation of the generated picture, not a literal human hand or full-resolution copy.
 - The helper reads the visible round/canvas and exposed event handlers, watches tool state changes, hit-tests the actual topmost element under each stroke point, and maps the screenshot's 3×6 palette and 2×5 tool grid. It selects Pencil and a medium brush before drawing. Gartic's live layout can change, so use **Inspect game state** and **Test stroke** first.
 - The script dispatches synthetic events. Browser-console JavaScript cannot create trusted hardware mouse input, and Gartic may ignore synthetic strokes or tool clicks. If the game ignores them, a console-only script cannot force the game to accept them; use the preview as a guide or use a permitted desktop automation tool.
 - The optional browser-native AI vector mode depends on the experimental `LanguageModel` API. The keyword sketcher is not generative AI.

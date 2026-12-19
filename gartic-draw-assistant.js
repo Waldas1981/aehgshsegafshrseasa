@@ -30,8 +30,8 @@
     #gda-close{border:0;background:#ffffff12;border-radius:9px;width:30px;height:30px;cursor:pointer;font-size:18px}
     #gda-body{padding:14px 16px 16px} .gda-label{display:block;margin:12px 0 6px;color:#c6cbe0;font-weight:650;font-size:11px;letter-spacing:.35px;text-transform:uppercase}
     #gda-prompt{width:100%;height:66px;resize:vertical;background:#0c0f1d;border:1px solid #333954;border-radius:10px;padding:10px;outline:none}
-    #gda-prompt:focus,#gda-style:focus,#gda-input-mode:focus,#gda-tool-select:focus,#gda-page-control:focus{border-color:#8c77ff} .gda-row{display:flex;gap:8px;align-items:center}
-    #gda-style,#gda-input-mode,#gda-tool-select,#gda-page-control{flex:1;background:#0c0f1d;border:1px solid #333954;border-radius:9px;padding:8px}
+    #gda-prompt:focus,#gda-style:focus,#gda-input-mode:focus,#gda-tool-select:focus,#gda-page-control:focus,#gda-model:focus,#gda-art-direction:focus{border-color:#8c77ff} .gda-row{display:flex;gap:8px;align-items:center}
+    #gda-style,#gda-input-mode,#gda-tool-select,#gda-page-control,#gda-model,#gda-art-direction{flex:1;background:#0c0f1d;border:1px solid #333954;border-radius:9px;padding:8px}
     .gda-btn{border:0;border-radius:10px;padding:9px 11px;cursor:pointer;font-weight:700;transition:transform .12s,filter .12s}
     .gda-btn:hover{filter:brightness(1.1);transform:translateY(-1px)} .gda-primary{background:linear-gradient(135deg,#8f76ff,#5d6dff);color:white!important;flex:1}
     .gda-secondary{background:#292e47;color:#e8eaff!important} .gda-danger{background:#542c3b;color:#ffdce4!important}
@@ -59,6 +59,11 @@
     ]),
     $('div',{id:'gda-body'},[
       $('label',{class:'gda-label',text:'Drawing prompt'}), prompt,
+      $('label',{class:'gda-label',text:'AI image model · art direction'}),
+      $('div',{class:'gda-row'},[
+        $('select',{id:'gda-model'},[$('option',{value:'flux',text:'Flux · balanced'}),$('option',{value:'zimage',text:'Z-Image · stylized'}),$('option',{value:'klein',text:'Klein · fast'}),$('option',{value:'gptimage',text:'GPT Image · prompt detail'})]),
+        $('select',{id:'gda-art-direction'},[$('option',{value:'organic',text:'Human-drawn illustration'}),$('option',{value:'storybook',text:'Storybook ink + wash'}),$('option',{value:'manga',text:'Manga / anime ink'}),$('option',{value:'watercolor',text:'Watercolor painting'}),$('option',{value:'realistic',text:'Realistic concept art'}),$('option',{value:'comic',text:'Graphic novel'})])
+      ]),
       $('div',{class:'gda-row',style:{marginTop:'8px'}},[styleSelect,$('button',{id:'gda-make',class:'gda-btn gda-secondary',text:'Make sketch'})]),
       $('div',{class:'gda-row',style:{marginTop:'8px'}},[$('button',{id:'gda-ai',class:'gda-btn gda-secondary',style:{flex:'1'},text:'✦ Generate vector with built-in AI'})]),
       $('div',{class:'gda-row',style:{marginTop:'8px'}},[$('button',{id:'gda-read-prompt',class:'gda-btn gda-secondary',style:{flex:'1'},text:'Read prompt from Gartic'})]),
@@ -147,6 +152,23 @@
     ctx.lineCap='round';ctx.lineJoin='round';
     for(const pts of [...paths,...outlinePaths]){ctx.strokeStyle=pts.color|| (styleSelect.value==='bold'?'#24283b':'#34394d');ctx.lineWidth=pts.color?Math.max(2.5,preview.height*.5/48):(styleSelect.value==='bold'?3:2.2);ctx.beginPath();ctx.moveTo(pts[0][0]*preview.width,pts[0][1]*preview.height);for(let i=1;i<pts.length;i++)ctx.lineTo(pts[i][0]*preview.width,pts[i][1]*preview.height);ctx.stroke()}
   }
+  function humanStrokeOrder(input){
+    const groups=new Map();for(const original of input){if(original.length<2)continue;let p=original;if(p.length>84){const copy=[];for(let i=0;i<83;i++)copy.push(p[Math.round(i*(p.length-1)/83)]);copy.push(p[p.length-1]);if(p.color)copy.color=p.color;p=copy}const key=p.color||'#252536';if(!groups.has(key))groups.set(key,[]);groups.get(key).push(p)}
+    const length=p=>{let n=0;for(let i=1;i<p.length;i++)n+=Math.hypot(p[i][0]-p[i-1][0],p[i][1]-p[i-1][1]);return n};
+    const pending=[...groups.entries()].map(([color,strokes])=>({color,strokes,total:strokes.reduce((n,p)=>n+length(p),0)})).sort((a,b)=>b.total-a.total),ordered=[];
+    while(pending.length){const group=pending.shift();let last=null;while(group.strokes.length){let pick=0,reverse=false;
+      if(last){let best=Infinity,ties=[];for(let i=0;i<group.strokes.length;i++){const p=group.strokes[i],a=Math.hypot(last[0]-p[0][0],last[1]-p[0][1]),b=Math.hypot(last[0]-p.at(-1)[0],last[1]-p.at(-1)[1]),d=Math.min(a,b);if(d<best-1e-5){best=d;ties=[{i,reverse:b<a}]}else if(d<=best+.012)ties.push({i,reverse:b<a})}const choice=ties[Math.floor(Math.random()*Math.min(3,ties.length))];pick=choice.i;reverse=choice.reverse;
+      }else{for(let i=1;i<group.strokes.length;i++)if(length(group.strokes[i])>length(group.strokes[pick]))pick=i}
+      let p=group.strokes.splice(pick,1)[0];if(reverse){const q=p.slice().reverse();if(p.color)q.color=p.color;p=q}ordered.push(p);last=p.at(-1);
+    }}
+    return ordered;
+  }
+  function humanFillOrder(seeds){
+    const groups=new Map();for(const seed of seeds){if(!groups.has(seed.color))groups.set(seed.color,[]);groups.get(seed.color).push(seed)}
+    const pending=[...groups.entries()].map(([color,items])=>({color,items,total:items.reduce((n,x)=>n+(x.count||1),0)})).sort((a,b)=>b.total-a.total),out=[];
+    while(pending.length){const group=pending.shift();let last=null;while(group.items.length){let best=0,bestScore=Infinity;for(let i=0;i<group.items.length;i++){const p=group.items[i],distance=last?Math.hypot(p.x-last.x,p.y-last.y):-(p.count||1);if(distance<bestScore){bestScore=distance;best=i}}const next=group.items.splice(best,1)[0];out.push(next);last=next}}
+    return out;
+  }
   function traceColorContours(ids,side,wanted){
     const edges=[],key=(x,y)=>`${x},${y}`;
     for(let y=0;y<side;y++)for(let x=0;x<side;x++)if(ids[y*side+x]===wanted){
@@ -204,10 +226,11 @@
           outlinePaths=traceColorContours(silhouette,side,0).map(contour=>{const p=contour.map(([x,y])=>[.04+x/side*.92,.04+y/side*.92]);p.color='#17131f';return p});
           // Trace connected color boundaries as smoothed vector contours instead of pixel scanlines.
           for(let id=0;id<swatches.length;id++)for(const contour of traceColorContours(ids,side,id))path(contour.map(([x,y])=>[.04+x/side*.92,.04+y/side*.92]),swatches[id]);
+          paths=humanStrokeOrder(paths);outlinePaths=humanStrokeOrder(outlinePaths);
           // Pick one seed in each useful connected region for the game's bucket/fill tool.
           const seen=new Uint8Array(side*side),regions=new Map();
           for(let i=0;i<ids.length;i++){const id=ids[i];if(id<0||seen[i])continue;const queue=[i];seen[i]=1;let head=0,sx=0,sy=0,count=0;while(head<queue.length){const cur=queue[head++],x=cur%side,y=(cur/side)|0;sx+=x;sy+=y;count++;for(const n of [x?cur-1:-1,x+1<side?cur+1:-1,y?cur-side:-1,y+1<side?cur+side:-1])if(n>=0&&!seen[n]&&ids[n]===id){seen[n]=1;queue.push(n)}}if(count>=3){if(!regions.has(id))regions.set(id,[]);regions.get(id).push({count,x:sx/count,y:sy/count})}}
-          for(const [id,parts] of regions)for(const part of parts.sort((a,b)=>b.count-a.count).slice(0,7))fillSeeds.push({color:swatches[id],x:.04+(part.x+.5)/side*.92,y:.04+(part.y+.5)/side*.92});
+          for(const [id,parts] of regions)for(const part of parts.sort((a,b)=>b.count-a.count).slice(0,7))fillSeeds.push({color:swatches[id],x:.04+(part.x+.5)/side*.92,y:.04+(part.y+.5)/side*.92,count:part.count});fillSeeds=humanFillOrder(fillSeeds);
         }
         if(!paths.length)throw new Error('No usable drawing strokes detected. Try a clearer image.');drawPreview();
         setStatus(`${label}: ${paths.length} ${document.getElementById('gda-image-mode').value==='color'?'smoothed color contours':'outline'} strokes ready. Review preview, then draw.`);done(true);
@@ -250,11 +273,14 @@
     finally{button.disabled=false;button.textContent='Read prompt + generate image'}
   }
   async function generateOnlineImage(){
-    const idea=prompt.value.trim();if(!idea)return setStatus('Describe the picture you want first.');
+    const idea=prompt.value.trim();if(!idea)return setStatus('Describe the picture you want first.');if(idea.length>1000)return setStatus('Please shorten the prompt to 1,000 characters or fewer.');
     const btn=document.getElementById('gda-online');btn.disabled=true;btn.textContent='Generating image…';setStatus('Sending your prompt to Pollinations.ai. Image generation can take a little while…');
-    const artPrompt=`Create a beautifully detailed, human-crafted digital illustration that faithfully depicts this exact request: ${idea}. Preserve the requested subject, action, and relationships. Use rich colors, dimensional lighting and shadow, expressive organic outlines, layered foreground and background, realistic proportions, and small hand-drawn details. Make clear color regions that can be cleanly traced and filled; avoid pixel art.`;
-    const url=new URL(`https://image.pollinations.ai/prompt/${encodeURIComponent(artPrompt)}`);url.searchParams.set('width','768');url.searchParams.set('height','768');url.searchParams.set('model','flux');url.searchParams.set('nologo','true');url.searchParams.set('seed',String(Math.floor(Math.random()*2147483647)));
-    await new Promise(resolve=>processImageUrl(url.href,'AI image',false,resolve));btn.disabled=false;btn.textContent='🎨 Generate full-color image online';
+    const stylePrompts={organic:'human-drawn editorial illustration, confident varied ink strokes and natural imperfections',storybook:'storybook ink and watercolor wash, warm paper texture and expressive characters',manga:'hand-inked manga and anime illustration, dynamic line weight and cel shading',watercolor:'layered watercolor painting with visible brushwork and soft pigment edges',realistic:'realistic concept illustration, dimensional lighting, natural proportions and textured details',comic:'graphic novel panel art with bold ink, expressive contours and layered shadow'};
+    const artPrompt=`Create a beautifully detailed illustration that faithfully depicts this exact request: ${idea}. Preserve the requested subject, action, and relationships. Art direction: ${stylePrompts[document.getElementById('gda-art-direction').value]||stylePrompts.organic}. Use intentional composition, foreground/background depth, rich but coherent colors, dimensional light and shadow, small hand-drawn details, and clear shapes that can be traced and filled. Avoid pixel art.`;
+    const model=document.getElementById('gda-model').value;
+    const url=new URL(`https://image.pollinations.ai/prompt/${encodeURIComponent(artPrompt)}`);url.searchParams.set('width','768');url.searchParams.set('height','768');url.searchParams.set('model',model);url.searchParams.set('nologo','true');url.searchParams.set('seed',String(Math.floor(Math.random()*2147483647)));
+    try{let ok=await new Promise(resolve=>processImageUrl(url.href,`AI image · ${model}`,false,resolve));if(!ok&&model!=='flux'){setStatus(`${model} did not respond; trying Flux fallback…`);url.searchParams.set('model','flux');ok=await new Promise(resolve=>processImageUrl(url.href,'AI image · Flux fallback',false,resolve))}if(!ok)setStatus('Image generation failed. Try Flux, shorten the prompt, or wait for the provider limit to clear.')}
+    catch(e){setStatus(`Image generation error: ${e.message}`)}finally{btn.disabled=false;btn.textContent='🎨 Generate full-color image online'}
   }
   function canvasEventInfo(canvas){
     const events=new Set();let node=canvas,depth=0;
@@ -356,7 +382,7 @@
     else if(target?.isConnected)phase='drawing canvas active';
     const events=target?.isConnected?canvasEventInfo(target):[],rect=target?.isConnected?target.getBoundingClientRect():null;
     paletteButtons=target?.isConnected?scanGamePalette():[];refreshPageControls();const labels=describeGameControls(),active=target?.isConnected?activeGameTool():'none';
-    gameState.textContent=`Round: ${phase}\nBoard: ${rect?`${Math.round(rect.width)}×${Math.round(rect.height)} px`:'not selected'} · input handlers: ${events.length?events.join(', '):'not exposed'}\nActive tool: ${active} · ${labels}\nAuto-draw selects Pencil + medium brush; Fill is attempted for image regions.`;
+    gameState.textContent=`Round: ${phase}\nBoard: ${rect?`${Math.round(rect.width)}×${Math.round(rect.height)} px`:'not selected'} · input handlers: ${events.length?events.join(', '):'not exposed'}\nActive tool: ${active} · ${labels}\nAuto-draw selects Pencil + medium brush; AI image layers: region contours → fills → ink outline; stroke route varies to avoid row-by-row tracing.`;
     return {phase,events,active};
   }
   function selectGameColor(hex){
@@ -384,21 +410,21 @@
     if(!paths.length)makePrompt(prompt.value||''); if(!paths.length)return;
     running=true;cancelled=false;const btn=document.getElementById('gda-draw');btn.textContent='Stop drawing';btn.classList.add('gda-danger');
     const rect=target.getBoundingClientRect(), delay=[18,8,2,0][+document.getElementById('gda-speed').value];paletteButtons=scanGamePalette();
-    setStatus(`Drawing ${paths.length} vector strokes… matching game tools and colors. Press Esc to stop.`);
+    setStatus(`Drawing ${paths.length} planned strokes in hand-routed layers… matching game tools and colors. Press Esc to stop.`);
     try{
       const missedColors=new Set(),fillTool=findGameTool(/fill|bucket|flood/i)||spatialToolPoint('fill');selectGameTool('pencil');selectGameTool('brush-size-3');inspectGame();
       let activeColor=null;
       for(let k=0;k<paths.length;k++){
         if(cancelled||!target.isConnected)break;
-        const pts=paths[k];if(pts.color&&pts.color!==activeColor){const found=selectGameColor(pts.color);activeColor=pts.color;if(found)await wait(35);else missedColors.add(pts.color)}
+        const pts=paths[k];if(pts.color&&pts.color!==activeColor){const found=selectGameColor(pts.color);activeColor=pts.color;if(found)await wait(55+Math.random()*70);else missedColors.add(pts.color)}
         const coords=pts.map(([x,y])=>[rect.left+x*rect.width,rect.top+y*rect.height]);
         sendHover(...coords[0]);
         sendInput('pointerdown',...coords[0]);
-        for(let i=1;i<coords.length;i++){if(cancelled)break;sendInput('pointermove',...coords[i]);if(delay)await wait(delay)}
+        for(let i=1;i<coords.length;i++){if(cancelled)break;sendInput('pointermove',...coords[i]);if(delay)await wait(Math.max(1,Math.round(delay*(.55+Math.random()*.9))))}
         sendInput('pointerup',...coords[coords.length-1]);
-        if(delay>0)await wait(Math.max(4,delay));
+        if(delay>0)await wait(10+Math.random()*24);
       }
-      let filled=0;if(!cancelled&&fillTool&&fillSeeds.length){for(const seed of fillSeeds){if(cancelled)break;if(seed.color&&seed.color!==activeColor){if(selectGameColor(seed.color))await wait(35);else missedColors.add(seed.color);activeColor=seed.color}selectGameTool('fill');await wait(20);const x=rect.left+seed.x*rect.width,y=rect.top+seed.y*rect.height;sendInput('pointerdown',x,y);sendInput('pointerup',x,y);sendClick(x,y);filled++;await wait(12)}}
+      let filled=0;if(!cancelled&&fillTool&&fillSeeds.length){for(const seed of fillSeeds){if(cancelled)break;if(seed.color&&seed.color!==activeColor){if(selectGameColor(seed.color))await wait(55+Math.random()*70);else missedColors.add(seed.color);activeColor=seed.color}selectGameTool('fill');await wait(20);const x=rect.left+seed.x*rect.width,y=rect.top+seed.y*rect.height;sendInput('pointerdown',x,y);sendInput('pointerup',x,y);sendClick(x,y);filled++;await wait(12)}}
       if(!cancelled&&outlinePaths.length){selectGameTool('pencil');selectGameTool('brush-size-2');if(selectGameColor('#17131f'))await wait(35);for(const pts of outlinePaths){if(cancelled)break;const coords=pts.map(([x,y])=>[rect.left+x*rect.width,rect.top+y*rect.height]);sendInput('pointerdown',...coords[0]);for(let i=1;i<coords.length;i++){sendInput('pointermove',...coords[i]);if(delay)await wait(delay)}sendInput('pointerup',...coords[coords.length-1])}}
       setStatus(cancelled?'Stopped. You can resume with Draw on board.':missedColors.size?`Sent ${paths.length} vector strokes${filled?` and ${filled} bucket fills`:''}; ${missedColors.size} color(s) did not match visible swatches. Confirm the board or choose colors manually.`:fillSeeds.length&&!fillTool?`Sent ${paths.length} smooth color contours, but no fill/bucket button was detected. Try the Fill tool manually for solid color.`:`Sent ${paths.length} smooth strokes${filled?` and ${filled} fills`:''}. Check the board; if blank, try another input mode.`);
     }catch(e){setStatus(`Drawing stopped: ${e.message}`)}finally{running=false;btn.textContent='Draw on board';btn.classList.remove('gda-danger')}
